@@ -57,7 +57,8 @@ export const optionMigrations = [
  // 🖥 Mac待ち (2026-11-17): AI の手番のまま Mac・ブラウザのつながるセッションを待つステータス。人対応 とは別 (index.js MAC_WAIT)
  {collection:'tasks',property:'ステータス',type:'status',option:{id:'kairos-macwait',name:'Mac待ち',color:'purple',description:null}},
  // コストコ多摩境倉庫店 (2026-11-23): 購入履歴の 店舗 は単一選択 (select)
- {collection:'costco_history',property:'店舗',type:'select',option:{id:'kairos-costco-tamasakai',name:'多摩境倉庫店',color:'green',description:null}},
+ {collection:'costco_history',property:'店舗',type:'select',option:{id:'kairos-costco-tamasakai',name:'多摩境倉庫店',color:'green',description:null}}, // 習慣の頻度に 月1 (2026-11-29): 家族で博物館・美術館に行くような月1回ペースの習慣用
+ {collection:'habits',property:'頻度',type:'select',option:{id:'kairos-freq-monthly',name:'月1',color:'purple',description:null}},
 ];
 export async function ensureSchemaOptions(env) {
  const stmts=optionMigrations.map(({collection,property,type='multi_select',option})=>{
