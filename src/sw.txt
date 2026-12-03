@@ -1,7 +1,7 @@
 // tasks-pwa の service worker。殻 (/, manifest, icon) だけキャッシュし、/api は常にネットワーク。
 // 一覧のオフライン表示は app.html 側が localStorage に前回結果を持つことで行う。
-const CACHE = "kairos-v156";
-const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
+const CACHE = "kairos-v157";
+const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png?v=155", "/icon-512.png?v=155"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
