@@ -35,3 +35,16 @@ Kairos 本体の表とは独立で、書き込みで `storage_control.rev` を�
 | `PUT /api/drill/state?name=` `{set:{key:値 または null}, files:{ファイル:全文}, replace?}` | 差分 upsert（null は削除）。replace=true は state を全部入れ替え（移行・復元） |
 | `GET /api/drill/export` | 全ドリル分（Mac の日次バックアップ `drill_srs_sync.py backup` 用） |
 | `GET /api/drill/names` | 許可した名前とテキストファイル |
+
+
+## 採点台帳 sheet_log（2026-12-03）
+
+紙1枚 = 1行の採点記録。これまで Mac ローカルの jsonl（saito-tools/night_drills/sheet_log.py）にしか無かったので、D1 に置き場を作った。実装は `src/sheetlog.js`、テストは `tests/sheetlog.test.mjs`。
+
+- 表 `sheet_log(id, child, subject, date, source, status, data, updated_at)`。`data` は jsonl の1行そのまま。初回に CREATE TABLE IF NOT EXISTS（drill_state と同じく storage_control.rev は進めない）
+- `id` は Mac 側の entry_id（child|subject|date|material|origin の sha1 先頭12桁）。同じ id は足さない。`force: true` で上書き
+- `POST /api/sheet_log` `{entries:[…], force?}` → `{added, updated, duplicate, invalid:[{i,id,reason}]}`（1回 1000 行まで）
+- `GET /api/sheet_log?child=&subject=&source=&status=&date=&since=&until=&limit=` → `{rows, count}`（既定 500・最大 5000、日付順）
+- `GET /api/sheet_log/report?child=&subject=&source=&since=&weekly=1` → `{rows:[{child,subject,period,sheets,correct,total,skipped,rate}]}`。graded かつ partial でない行だけ。weekly は月曜はじまり（Mac の report と同じ）
+- 認証は Kairos の Cookie か `Authorization: Bearer APP_TOKEN`
+- 書き先の切り替え（sheet_log.py を D1 へ）とバックフィルは別タスク

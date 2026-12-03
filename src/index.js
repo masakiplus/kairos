@@ -1600,6 +1600,12 @@ const kairosWorker = {
       const r = await drillRoute(req, rawEnv, url, { admin: authed(req, rawEnv), json });
       if (r) return r;
     }
+    // 採点台帳 sheet_log の正本 (2026-12-03, docs/drill.md「採点台帳」): /api/sheet_log・/api/sheet_log/report。Kairos の認証のみ。
+    if (path === "/api/sheet_log" || path.startsWith("/api/sheet_log/")) {
+      const { sheetLogRoute } = await import("./sheetlog.js");
+      const r = await sheetLogRoute(req, rawEnv, url, { admin: authed(req, rawEnv), json });
+      if (r) return r;
+    }
     // ?t=<APP_TOKEN> で来たら Cookie を焼いて / に戻す (PWA インストール前の初回だけ使う)
     const t = url.searchParams.get("t");
     if (t !== null) {
