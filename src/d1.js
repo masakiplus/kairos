@@ -67,6 +67,19 @@ export async function ensureSchemaOptions(env) {
  });
  if(stmts.length)await env.DB.batch(stmts);
 }
+// 列の追加 (2026-12-09)。スキーマに同じ名前の列が無いときだけ足す冪等な移行で、既存の列・行の値には触れない。
+// ensureSchemaOptions と同じく isolate ごとに 1 回流す (2 回目以降は 0 行更新)。
+export const propertyMigrations = [
+ // 📝 drill_queue (2026-12-09): 採点した紙の原本 (Drive) のリンク。チャットや Telegram に貼った写真は原本が残らず、後から見直せなかったため。Mac の pull_srs_queue.py が sheet_log の url に渡す
+ {collection:'drill_queue',name:'原本',def:{id:'kairos-genpon',name:'原本',type:'url',url:{}}},
+];
+export async function ensureSchemaProperties(env) {
+ const stmts=propertyMigrations.map(({collection,name,def})=>{
+  const path='$.properties.'+JSON.stringify(name);
+  return env.DB.prepare(`UPDATE entity_schemas SET payload=json_set(payload,?1,json(?2)) WHERE collection=?3 AND json_type(payload,'$.properties')='object' AND json_type(payload,?1) IS NULL`).bind(path,JSON.stringify(def),collection);
+ });
+ if(stmts.length)await env.DB.batch(stmts);
+}
 // 🛒 買い物画面 (2026-11-02): tasks に 必要度 (選択)・セール窓 (セール窓マスターへのリレーション) を足し、
 // 追加コレクション sale_windows (セール窓マスター) を作って初期の窓を入れる。どれも「無いときだけ」足す冪等な移行で、
 // 既にあれば SELECT 1 本で抜ける (書き込みは rev を進めるので毎回は流さない)。窓の日付は確度=予想のものを人か AI が後で直す。
@@ -156,7 +169,7 @@ const sourceIds = new WeakMap();
 export async function d1Environment(env) {
  let cached=sourceIds.get(env.DB);
  if(!cached || Date.now()-cached.at>5000) {cached={at:Date.now(),promise:env.DB.batch([env.DB.prepare('SELECT id,collection FROM entity_schemas'),env.DB.prepare("SELECT value FROM storage_control WHERE key='presence_page_id'")])};sourceIds.set(env.DB,cached);}
- if(!env.D1_READ_ONLY&&!optionsDone.has(env.DB)){optionsDone.add(env.DB);try{await ensureSchemaOptions(env);await ensureBodyEdits(env);await ensureShopping(env);await ensureMacJobs(env);}catch(e){optionsDone.delete(env.DB);console.error('ensureSchemaOptions failed',String(e?.message ?? e));}}
+ if(!env.D1_READ_ONLY&&!optionsDone.has(env.DB)){optionsDone.add(env.DB);try{await ensureSchemaOptions(env);await ensureSchemaProperties(env);await ensureBodyEdits(env);await ensureShopping(env);await ensureMacJobs(env);}catch(e){optionsDone.delete(env.DB);console.error('ensureSchemaOptions failed',String(e?.message ?? e));}}
  const [sources,presence]=await cached.promise,copy={...env};
  for(const row of sources.results || [])if(collectionVars[row.collection])copy[collectionVars[row.collection]]=row.id;
  if(presence.results?.[0])copy.PRESENCE_PAGE_ID=presence.results[0].value;
