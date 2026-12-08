@@ -81,6 +81,22 @@ test('実 Worker: OAuth でつないで tools が D1 を読み書きでき、MCP
     const app = await call('kairos_append_body', { id, markdown: '## 結果\n- 日本語の追記' });
     assert.equal(app.isError, false, app.text);
     assert.match(JSON.parse((await call('kairos_get', { id })).text).body, /## 結果\n- 日本語の追記/);
+    // kairos_edit_body: 実 D1 で 1 か所だけ書き換わり、0 回・2 回以上は止まる。行が空になれば消える
+    assert.equal((await call('kairos_append_body', { id, markdown: '| 品 | 出品中 10,800円 |\n| 品B | 出品中 2,500円 |\n- 消す行' })).isError, false);
+    const ed = await call('kairos_edit_body', { id, old_text: '10,800円', new_text: '9,800円' });
+    assert.equal(ed.isError, false, ed.text);
+    let body = JSON.parse((await call('kairos_get', { id })).text).body;
+    assert.match(body, /\| 品 \| 出品中 9,800円 \|/);
+    assert.match(body, /\| 品B \| 出品中 2,500円 \|/, 'ほかの行は変わらない');
+    const many = await call('kairos_edit_body', { id, old_text: '出品中', new_text: '売却済み' });
+    assert.equal(many.isError, true); assert.match(many.text, /2 か所/);
+    const none = await call('kairos_edit_body', { id, old_text: '存在しない文字', new_text: 'x' });
+    assert.equal(none.isError, true); assert.match(none.text, /見つかりません/);
+    const del = await call('kairos_edit_body', { id, old_text: '消す行', new_text: '' });
+    assert.equal(del.isError, false, del.text); assert.equal(JSON.parse(del.text).deleted, true);
+    body = JSON.parse((await call('kairos_get', { id })).text).body;
+    assert.equal(body.includes('消す行'), false);
+    assert.match(body, /## 結果\n- 日本語の追記/, '追記済みの本文は残る');
     assert.equal((await call('kairos_update', { id, fields: { 完了: true } })).isError, true);
     const done = await call('kairos_task_action', { id, action: 'done' });
     assert.equal(done.isError, false, done.text);

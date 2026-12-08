@@ -399,6 +399,50 @@ async function bodyMd(ctx, id, depth = 0) {
   return lines;
 }
 
+// kairos_edit_body (2026-12-09): 本文の途中の 1 か所を置き換える。行（ブロック）をまたがない。
+// old_text が本文全体でちょうど 1 回だけ当たるときだけ書き換え、0 回・2 回以上ならエラーで止める（読み違いで別の行を壊さない）。
+const EDIT_MAX_DEPTH = 3;
+const RICH_KEY = (b) => (b && b[b.type] && Array.isArray(b[b.type].rich_text) ? "rich_text" : null);
+const segText = (x) => x?.plain_text ?? x?.text?.content ?? "";
+
+async function editTargets(ctx, id, depth = 0, out = []) {
+  let cursor = null;
+  for (let guard = 0; guard < 20; guard++) {
+    const r = await api(ctx, "GET", `/api/data/blocks/${id}/children?page_size=100${cursor ? "&start_cursor=" + encodeURIComponent(cursor) : ""}`);
+    for (const b of r.results ?? []) {
+      if (RICH_KEY(b)) out.push({ block: b, cell: -1, segs: b[b.type].rich_text });
+      else if (b.type === "table_row") (b.table_row?.cells ?? []).forEach((segs, cell) => out.push({ block: b, cell, segs }));
+      if (b.has_children && !["child_page", "child_database"].includes(b.type) && depth < EDIT_MAX_DEPTH) await editTargets(ctx, b.id, depth + 1, out);
+    }
+    if (!r.has_more) break;
+    cursor = r.next_cursor;
+  }
+  return out;
+}
+
+function countIn(text, sub) { let n = 0, i = 0; while ((i = text.indexOf(sub, i)) !== -1) { n++; i += sub.length; } return n; }
+
+function toSegs(text) {
+  const segs = [];
+  for (let i = 0; i < text.length; i += 1900) segs.push({ type: "text", text: { content: text.slice(i, i + 1900) } });
+  return segs;
+}
+
+// 置き換えが 1 つの断片の中で済むなら、その断片だけ直して他の断片の書式（リンク・太字）を残す
+function replaceSegs(segs, oldText, newText) {
+  const hit = segs.findIndex((x) => segText(x).includes(oldText));
+  if (hit >= 0) {
+    const out = segs.map((x, i) => {
+      if (i !== hit) return x;
+      const t = segText(x).replace(oldText, () => newText);
+      const { plain_text, ...rest } = x;
+      return { ...rest, type: "text", text: { ...(x.text ?? {}), content: t } };
+    }).filter((x) => segText(x) !== "");
+    return out;
+  }
+  return toSegs(segs.map(segText).join("").replace(oldText, () => newText));
+}
+
 // 2026-11-03: 以前は先頭 1,000 行だけ読んでから where・open_only で絞っていたため、tasks（完了済みを含め 1,000 行超）の後ろの行を取りこぼしていた。
 // いまは filter を D1 側に渡して必要な行だけ受け取り、keep に合う行が want 件たまるか最後のページまで読む（上限を設けない）。
 async function queryAll(ctx, ds, { filter, sorts, keep = () => true, want = Infinity } = {}) {
@@ -463,9 +507,9 @@ const PROJECT_CREATE_FIELDS = ["名前", "役割", "ステータス", "テーマ
 const RULES = [
   "Kairos の D1 が正本。Notion は更新しない。",
   "タスクの完了は kairos_task_action の done で行う（完了日とステータスが一緒に入り、AI処理開始も空になる）。",
-  "既存の本文・理由行は残す。本文への追記は kairos_append_body を使う。",
+  "既存の本文・理由行は消さない。本文への追記は kairos_append_body、古くなった箇所（表の値・状態・候補リストの行など）の書き換えは kairos_edit_body で 1 か所ずつ行う。",
   "操作が成功したか、ツールの結果で確かめてから報告する。失敗したら失敗と伝える。",
-  "Roles で変えてよいのは 今週の目標 だけ。Projects で変えてよいのは ステータス・対応ゴール・完了条件・役割・名前 だけ。",
+  "Roles で変えてよいのは 今週の目標 だけ。Projects で変えてよいのは ステータス・対応ゴール・完了条件・役割・名前 と本文（追記と kairos_edit_body での書き換え）。タスクを更新・完了したら、関連プロジェクトの本文（候補リスト・経過）も合わせて直す。",
   "タスクの 説明 は「なぜ: …」「何を: …」の2行だけ（留意は 何を の行に足す）。出所・根拠・手順・経過は本文（kairos_create の body／kairos_append_body）に書く。例外は機械が読み書きする行（完了・見送り・重複・待ちの理由行、[棚卸し …] マーカー、スレッド URL や wallet_txn:<id> のような重複判定の鍵）だけ。",
   "タスクを更新・起票するとき、次のどれかに当たればサブタスクに分ける（確認は要らない。分けた理由は親の本文に書く）: 実行環境・担当・場所が違う工程が混ざる／本人の手番と AI の手番が混ざる／途中に待ち（返事・到着・特定日以降）を挟む／1回で終わらない（目安2時間超・複数日）。1回・1か所で終わるものは分けない。子は2〜5件で名前は①②…、説明は2行、親アイテム に親の id、待ちのある子は 開始日、順番があれば 先行タスク。作る前に親の サブアイテム を見て重複させない（書き込む直前に読み直す）。子が1件にしかならないなら分けない（別タスクと共通の前工程は、ほかの親から 先行タスク で結ぶ）。親の 何を に「サブタスクN件。全部終わったら親を完了」と書き、親の 実行環境・期日 を子の全体に合わせる。後から子を足す・見送るときは N件 と 実行環境・期日 を直す。",
   "タスクを更新・起票・実行するとき、名前が「〜かも」「〜について」のようにアイデア・話題止まりなら、完了の状態が分かる「動詞＋成果物」の名前に直し、元の言い回しは本文の先頭に「元の言い回し: …」として残す。🤖 の「実行」で渡されたタスクが上のサブタスク基準に当たるときも、実行に入る前にサブタスクへ分け（理由は親の本文に書く）、最初の子だけ着手する。Inbox のまるっとしたアイデアは、更新の依頼で名称・期日・実行環境・説明・分割をまとめて整える。",
@@ -648,6 +692,37 @@ const TOOLS = [
       if (!blocks.length) throw new Error("追記する本文が空です");
       for (let i = 0; i < blocks.length; i += 90) await api(ctx, "PATCH", `/api/data/blocks/${id}/children`, { children: blocks.slice(i, i + 90) });
       return { ok: true, id, blocks: blocks.length };
+    },
+  },
+  {
+    name: "kairos_edit_body",
+    title: "本文の 1 か所を書き換え",
+    description: "ページ本文の中の文字列を 1 か所だけ置き換える（表の値・状態・古くなった行の更新に使う）。old_text は本文の 1 行（1 ブロック）の中の文字列で、行頭の記号（- や ## ）は含めない。本文全体でちょうど 1 回だけ当たるときだけ書き換え、0 回・2 回以上ならエラーで止める（前後の文字を足して一意にする）。new_text を空にすると、その文字列を消す。行の文字がすべて消えたらその行（ブロック）を消す。行をまたぐ置き換えや行の追加はできない（追加は kairos_append_body）。",
+    inputSchema: { type: "object", properties: { id: ID_PROP, old_text: { type: "string", minLength: 1, maxLength: 4000 }, new_text: { type: "string", maxLength: 4000 } }, required: ["id", "old_text", "new_text"], additionalProperties: false },
+    annotations: { ...WRITE, idempotentHint: false },
+    run: async (a, ctx) => {
+      const id = reqId(a.id), oldText = String(a.old_text ?? ""), newText = String(a.new_text ?? "");
+      if (!oldText) throw new Error("old_text が空です");
+      if (/[\r\n]/.test(oldText) || /[\r\n]/.test(newText)) throw new Error("old_text と new_text は 1 行（1 ブロック）の中の文字列にしてください。行の追加は kairos_append_body で");
+      if (oldText === newText) throw new Error("old_text と new_text が同じです");
+      const targets = await editTargets(ctx, id);
+      const hits = targets.map((t) => ({ ...t, n: countIn(t.segs.map(segText).join(""), oldText) })).filter((t) => t.n > 0);
+      const total = hits.reduce((s, t) => s + t.n, 0);
+      if (total === 0) throw new Error("old_text が本文に見つかりません（kairos_get で本文を読み直し、行頭の記号を除いた文字列で指定してください）");
+      if (total > 1) throw new Error(`old_text が本文に ${total} か所あります。前後の文字を足して 1 か所に絞ってください`);
+      const { block, cell, segs } = hits[0];
+      const before = segs.map(segText).join("");
+      const nextSegs = replaceSegs(segs, oldText, newText);
+      const after = nextSegs.map(segText).join("");
+      if (cell < 0 && !after.trim()) {
+        await api(ctx, "DELETE", `/api/data/blocks/${clean(block.id)}`);
+        return { ok: true, id, block: block.id, deleted: true, before };
+      }
+      const payload = cell < 0
+        ? { [block.type]: { rich_text: nextSegs.length ? nextSegs : [{ type: "text", text: { content: "" } }] } }
+        : { table_row: { cells: block.table_row.cells.map((c, i) => (i === cell ? nextSegs : c)) } };
+      await api(ctx, "PATCH", `/api/data/blocks/${clean(block.id)}`, payload);
+      return { ok: true, id, block: block.id, before, after };
     },
   },
   {

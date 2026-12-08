@@ -405,3 +405,38 @@ test('kairos_begin: AIセッション を書き、タスク・本文・親子を
   assert.equal((await tool(send, t, 'kairos_begin', { id: hex('1'), session: 'javascript:alert(1)' })).isError, true);
   assert.equal(fw.calls.length, 0);
 });
+
+test('kairos_edit_body: 書式の付いた断片は残し、表の行のセルも 1 つだけ直す。改行入りは断る', async () => {
+  const { fw } = setup();
+  const blocks = {
+    [hex('1')]: [
+      { id: hex('e'), type: 'paragraph', paragraph: { rich_text: [{ plain_text: '詳細は ', text: { content: '詳細は ' } }, { plain_text: 'こちら', text: { content: 'こちら', link: { url: 'https://example.com' } }, annotations: { bold: true } }, { plain_text: ' 価格 3,500円', text: { content: ' 価格 3,500円' } }] } },
+      { id: hex('f'), type: 'table', table: {}, has_children: true },
+    ],
+    [hex('f')]: [{ id: hex('9'), type: 'table_row', table_row: { cells: [[{ plain_text: 'ABS', text: { content: 'ABS' } }], [{ plain_text: '出品済み', text: { content: '出品済み' } }]] } }],
+  };
+  const orig = fw.call;
+  const patches = [];
+  const call = async (method, path, body) => {
+    const m = path.split('?')[0].match(/^\/api\/data\/blocks\/([0-9a-f]{32})(\/children)?$/);
+    if (m && m[2] && method === 'GET') return new Response(JSON.stringify({ results: blocks[m[1]] ?? [] }), { headers: { 'Content-Type': 'application/json' } });
+    if (m && !m[2] && method === 'PATCH') { patches.push({ id: m[1], body }); return new Response('{}', { headers: { 'Content-Type': 'application/json' } }); }
+    return orig(method, path, body);
+  };
+  const s2 = (path, init = {}) => { const url = new URL(ORIGIN + path); return mcpRoute(new Request(url, init), { APP_TOKEN: TOKEN }, url, { call, authed: cookieAuth, safeEq }); };
+  const { tokens: tk } = await connect(s2);
+  let r = await tool(s2, tk.access_token, 'kairos_edit_body', { id: hex('1'), old_text: '3,500円', new_text: '2,500円' });
+  assert.equal(r.isError, false, r.text);
+  const segs = patches.at(-1).body.paragraph.rich_text;
+  assert.equal(segs.map((x) => x.text.content).join(''), '詳細は こちら 価格 2,500円');
+  assert.equal(segs[1].text.link.url, 'https://example.com', 'リンクの断片は残る');
+  assert.equal(segs[1].annotations.bold, true);
+  r = await tool(s2, tk.access_token, 'kairos_edit_body', { id: hex('1'), old_text: '出品済み', new_text: '残す（X2Dで使う）' });
+  assert.equal(r.isError, false, r.text);
+  const cells = patches.at(-1).body.table_row.cells;
+  assert.equal(cells[0][0].plain_text, 'ABS', '他のセルはそのまま');
+  assert.equal(cells[1].map((x) => x.text.content).join(''), '残す（X2Dで使う）');
+  r = await tool(s2, tk.access_token, 'kairos_edit_body', { id: hex('1'), old_text: '価格\n3', new_text: 'x' });
+  assert.equal(r.isError, true);
+  assert.equal(patches.length, 2);
+});
