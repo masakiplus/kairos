@@ -5,10 +5,11 @@
 // 実行環境の「クラウド」は強い手がかりの 1 つに下げる。Mac・紙・郵送は入口ではなく Cowork の中の道具なので判定に使わない。
 // 規則はここ 1 か所に置き、夜間の棚卸し (GET /api/entry/rules・POST /api/entry/fill)・🤖 の飛び先 (/api/tasks の entry)・打刻が同じものを読む。
 export const ENTRY_RULES = {
-  version: 3,
+  version: 4,
   // 1. Cowork の印: コードを書かない種類か、名前に Mac の状態・コネクタが本体の語 (Cowork から Mac・Gmail・freee などにつなぐ)。
   //    語は名前だけで見る (説明・本文はコードの仕事でも「採点」「freee」が出てくるため)
-  cowork: { kinds: ["判断", "手続き", "購入", "連絡", "支払い"], words: [".env", "secret", "採点", "印刷", "スキャン", "box.com", "freee", "Gmail", "カレンダーに", "認証切れ"] },
+  //    2026-12-09 (v4): 実行環境の「Cowork」は本人が ☁️ を外した印。語でコードの仕事と判定されても Cowork へ (外しても語で cloud に戻り、外せなかった)
+  cowork: { env: ["Cowork"], kinds: ["判断", "手続き", "購入", "連絡", "支払い"], words: [".env", "secret", "採点", "印刷", "スキャン", "box.com", "freee", "Gmail", "カレンダーに", "認証切れ"] },
   // 2. コード (リポジトリの仕事): 実行環境にクラウドがあるか、名前・説明・本文にコードの語がある。英字の語は語の境目で当てる。
   //    words はどこに出ても当てる。weak (Kairos・API など、仕組みの名前として普段の文にも出る語) はエリアが 自動化・システム か種類が 作業・調査 のときだけ。
   //    「コード」単体は QR コード・充電コードに当たるので使わない (2026-11-17 本番で発送・DIY のタスクが CC 行きになった)。
@@ -39,6 +40,7 @@ const MACHINE = /\(\d{4}-\d{2}-\d{2}[^)]*\)|https?:\/\/\S+/g;
 export function classifyEntry(t, body = "") {
   const env = t.env || [], text = [t.name, t.rawDesc, body].join("\n").replace(MACHINE, "");
   const R = ENTRY_RULES;
+  if (env.some((x) => R.cowork.env.includes(x))) return { entry: "cowork", why: "実行環境: Cowork" };
   if (R.cowork.kinds.includes(t.kind)) return { entry: "cowork", why: "種類: " + t.kind };
   const cw = hasWord(t.name, R.cowork.words);
   if (cw) return { entry: "cowork", why: "語: " + cw };

@@ -1090,8 +1090,9 @@
   // 飛び先は https://claude.ai/code/new?q=<文面>&repo=<owner/name> (Claude ヘルプ「Open the Claude mobile app with a link」に載っている形。q は入力欄に入るだけで送信はしない)。
   // 文面が入らなかったときのために押した瞬間にクリップボードにも入れる (copyCloudLink)。接続先は名前・PJ に Kairos／カイロス／tasks-pwa があれば masakiplus/kairos (2026-10-08 に移管)、saito-workers があれば masakiplus/saito-workers、それ以外は masakiplus/saito-tools
   const CLOUD_ENV = "クラウド";
+  const COWORK_ENV = "Cowork"; // ☁️ を外した印 (2026-12-09)。語でコードの仕事と判定されても Cowork へ (launches.js の cowork.env)
   // 2026-11-17: 飛び先は Worker の入口の判定 (t.entry: コードの仕事なら cloud、それ以外は cowork。launches.js) で決める。entry の無い古い応答だけ実行環境で見る
-  const isCloudTask = (t) => !!t && (t.entry ? t.entry === "cloud" : Array.isArray(t.env) && t.env.includes(CLOUD_ENV));
+  const isCloudTask = (t) => !!t && !(Array.isArray(t.env) && t.env.includes(COWORK_ENV)) && (t.entry ? t.entry === "cloud" : Array.isArray(t.env) && t.env.includes(CLOUD_ENV));
   function cloudRepo(t) {
     const s = (t.name || "") + " " + (t.project || "");
     return /kairos|カイロス|tasks-pwa/i.test(s) ? "masakiplus/kairos" : /saito-workers/i.test(s) ? "masakiplus/saito-workers" : "masakiplus/saito-tools";
@@ -1366,7 +1367,7 @@
   function envChip(t) {
     if (!t.env || !t.env.length) return "";
     const S = currentSit();
-    const show = t.env.filter((x) => x === "早朝" ? true : SIT_AXES.place.includes(x) ? x !== S.place : SIT_AXES.tool.includes(x) ? !S.tools.includes(x) : COMPANIONS.includes(x) ? !(S.withs || []).includes(x) : true);
+    const show = t.env.filter((x) => x === COWORK_ENV ? false : x === "早朝" ? true : SIT_AXES.place.includes(x) ? x !== S.place : SIT_AXES.tool.includes(x) ? !S.tools.includes(x) : COMPANIONS.includes(x) ? !(S.withs || []).includes(x) : true);
     return show.length ? `<span>${esc(show.map((x) => x === "早朝" ? "🌅" : x === CLOUD_ENV ? "☁️" : TOOL_LABEL[x] || x).join("・"))}</span>` : "";
   }
   let doingCtx = null; // 着手中の描画中だけ {parentOf, dup, today}
@@ -2764,7 +2765,7 @@ ${numbered([...REVIEW_POLICY, goal])}`);
       <div class="grid sit" style="grid-template-columns:repeat(4,1fr);margin-top:6px">${SIT_AXES.tool.map((x) => `<button data-env="${x}" class="${t.env.includes(x) ? "on" : ""}">${TOOL_LABEL[x] || x}</button>`).join("")}</div>
       ${COMPANIONS.length ? `<div class="grid sit" style="grid-template-columns:repeat(${Math.min(COMPANIONS.length, 3)},1fr);margin-top:6px">${COMPANIONS.map((x) => `<button data-env="${esc(x)}" class="${t.env.includes(x) ? "on" : ""}">👥 ${esc(x)}</button>`).join("")}</div>` : ""}
       <div class="grid sit" style="grid-template-columns:1fr;margin-top:6px"><button data-env="早朝" class="${t.env.includes("早朝") ? "on" : ""}">🌅 早朝向き<small style="font-weight:400;color:${t.env.includes("早朝") ? "rgba(255,255,255,.8)" : "var(--mute)"}">　家で静かに・時間をかけて</small></button></div>
-      <div class="grid sit" style="grid-template-columns:1fr;margin-top:6px"><button data-env="${CLOUD_ENV}" class="${t.env.includes(CLOUD_ENV) ? "on" : ""}">☁️ クラウドで<small style="font-weight:400;color:${t.env.includes(CLOUD_ENV) ? "rgba(255,255,255,.8)" : "var(--mute)"}">　Claude Code のクラウドで・Mac 不要</small></button></div></details>`}
+      <div class="grid sit" style="grid-template-columns:1fr;margin-top:6px"><button data-env="${CLOUD_ENV}" class="${isCloudTask(t) ? "on" : ""}">☁️ クラウドで<small style="font-weight:400;color:${isCloudTask(t) ? "rgba(255,255,255,.8)" : "var(--mute)"}">　${isCloudTask(t) ? "Claude Code のクラウドで・Mac 不要" : t.env.includes(COWORK_ENV) ? "外した（Cowork で）・押すとクラウドへ" : "Claude Code のクラウドで・Mac 不要"}</small></button></div></details>`}
       <div class="sect">🤖 ${aiName()} に任せる ${aiSelectHtml()}</div>
       <div class="list dprow"><textarea id="aiExtra" class="dpick" rows="2" maxlength="${AI_EXTRA_MAX}" placeholder="追加の指示（任意）。書いてから下のボタンを押すと依頼文に足します" aria-label="AI への追加の指示" autocomplete="off" enterkeyhint="enter">${esc(aiExtra.id === t.id ? aiExtra.text : "")}</textarea></div>
       <div class="list">
@@ -2826,9 +2827,14 @@ ${numbered([...REVIEW_POLICY, goal])}`);
     $("#sheetClose").onclick = closeSheet;
     // 📍 できる状況のトグル (2026-10-13): 1 タップで 実行環境 を付け外し。↩ 対応 (snapOf に env)
     $("#sheet").querySelectorAll("[data-env]").forEach((b) => b.onclick = () => {
-      const tag = b.dataset.env, had = t.env.includes(tag);
+      const tag = b.dataset.env, isCloud = tag === CLOUD_ENV, had = isCloud ? isCloudTask(t) : t.env.includes(tag);
       pushUndo(t, `${had ? "外す" : "付ける"} ${TOOL_LABEL[tag] || tag}: ${t.name}`);
-      t.env = had ? t.env.filter((x) => x !== tag) : [...t.env, tag];
+      // ☁️ (2026-12-09): 語 (Kairos・PWA など) でクラウドと判定されたタスクは、クラウドを外しても判定と夜間の埋め戻しでクラウドに戻っていた。
+      // 外すときは「Cowork」の印を置き、付けるときは印を外してクラウドを付ける。ボタンの on は実行環境ではなく実際の飛び先 (isCloudTask) で見せる
+      if (isCloud) {
+        t.env = had ? [...t.env.filter((x) => x !== CLOUD_ENV && x !== COWORK_ENV), COWORK_ENV] : [...t.env.filter((x) => x !== CLOUD_ENV && x !== COWORK_ENV), CLOUD_ENV];
+        t.entry = had ? "cowork" : "cloud";
+      } else t.env = had ? t.env.filter((x) => x !== tag) : [...t.env, tag];
       markPending(t.id, { patch: { env: t.env } });
       openSheet(t, today); lastSig = ""; render(todayStr);
       api(`/api/tasks/${t.id}/env?set=${encodeURIComponent(t.env.join(","))}`, { method: "POST" })

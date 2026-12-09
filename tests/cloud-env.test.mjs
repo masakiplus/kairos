@@ -23,7 +23,7 @@ test('選択肢の追加は冪等で、既存の選択肢と並び順を変え�
  const task=JSON.stringify({id:'a'.repeat(32),properties:{実行環境:{type:'multi_select',multi_select:[{name:'Mac'}]}}});
  sql.prepare('INSERT INTO entities(id,ds,collection,payload) VALUES(?,?,?,?)').run('a'.repeat(32),ds,'tasks',task);
  await ensureSchemaOptions({DB});await ensureSchemaOptions({DB});
- assert.deepEqual(optionNames(sql,ds),['自宅','Mac','スマホ','クラウド']);
+ assert.deepEqual(optionNames(sql,ds),['自宅','Mac','スマホ','クラウド','Cowork']);
  const opts=JSON.parse(sql.prepare('SELECT payload FROM entity_schemas WHERE id=?').get(ds).payload).properties.実行環境.multi_select.options;
  assert.deepEqual(opts.slice(0,3),existing,'既存の選択肢は id・色ごとそのまま');
  assert.deepEqual(optionNames(sql,other),[],'tasks 以外のスキーマには触れない');
@@ -37,7 +37,7 @@ test('実行環境の列が無いスキーマや、既に手で足した選択�
  sql.prepare('INSERT INTO entity_schemas VALUES(?,?,?)').run(b,'tasks',JSON.stringify({properties:{実行環境:{type:'multi_select',multi_select:{options:[{name:'クラウド',color:'purple'},{name:'Mac'}]}}}}));
  await ensureSchemaOptions({DB});
  assert.equal(sql.prepare('SELECT payload FROM entity_schemas WHERE id=?').get(a).payload,noProp);
- assert.deepEqual(optionNames(sql,b),['クラウド','Mac']);
+ assert.deepEqual(optionNames(sql,b),['クラウド','Mac','Cowork'],'クラウドは足さず、Cowork だけ足す');
 });
 
 test('クラウドで: 実行環境にクラウドを含む着手可だけ (待ち・待機・先行待ちは除く)',()=>{
@@ -68,7 +68,7 @@ test('本体API: 起動時に選択肢を足し、view=cloud が返り、シー�
   assert.deepEqual(cloud.data.tasks.map(t=>t.name),['クラウドの作業']);
   assert.deepEqual((await api('/api/tasks?view=phone')).data.tasks.map(t=>t.name),['スマホの作業'],'スマホで は従来どおり');
   const opts=JSON.parse((await db.prepare('SELECT payload FROM entity_schemas WHERE id=?').bind(ds).first()).payload).properties.実行環境.multi_select.options.map(o=>o.name);
-  assert.deepEqual(opts,['Mac','スマホ','電話','クラウド']);
+  assert.deepEqual(opts,['Mac','スマホ','電話','クラウド','Cowork']);
   const set=await api('/api/tasks/'+ids[2]+'/env?set='+encodeURIComponent('Mac,クラウド'),'POST');assert.equal(set.status,200);
   assert.deepEqual(set.data.task.env,['Mac','クラウド'],'スキーマにあるので弾かれない');
   const counts=await api('/api/tasks?views=today,can,phone,cloud');assert.equal(counts.data.views.cloud.tasks.length,2);
