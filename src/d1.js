@@ -52,6 +52,8 @@ export async function initD1(env) {for(const sql of schema) await env.DB.prepare
 // D1 の正本はここなので、デプロイ後の最初の要求で isolate ごとに 1 回流す (2 回目以降は 0 行更新)。
 export const optionMigrations = [
  {collection:'tasks',property:'実行環境',option:{id:'kairos-cloud',name:'クラウド',color:'blue',description:null}},
+ // ☁️ を外した印 (2026-12-09): コードの語があってもクラウドに飛ばさず、夜間の entryFill もクラウドを付け直さない (launches.js の cowork.env)
+ {collection:'tasks',property:'実行環境',option:{id:'kairos-cowork',name:'Cowork',color:'gray',description:null}},
  // 🛒 買い物画面 (2026-11-02): 買ったつもりリストの印
  {collection:'tasks',property:'ラベル',option:{id:'kairos-katta',name:'買ったつもり',color:'pink',description:null}},
  // 🖥 Mac待ち (2026-11-17): AI の手番のまま Mac・ブラウザのつながるセッションを待つステータス。人対応 とは別 (index.js MAC_WAIT)

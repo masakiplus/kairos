@@ -149,7 +149,7 @@ test('本体API: 🤖 で打刻、クラウドで の処理中節はクラウド
   const wk=(await api('/api/entry/weekly?weeks=2')).data;
   assert.equal(wk.weeks.length,2);assert.equal(wk.weeks[1].launches.cloud,1);
   assert.equal(wk.weeks[1].lastUsagePct,12,'本文の表から週間% を拾う');assert.equal(wk.usageSamples,1);
-  assert.equal((await api('/api/entry/rules')).data.version,3);
+  assert.equal((await api('/api/entry/rules')).data.version,4);
   // 2026-11-14: AIセッション を書くと launch_log に開始の打刻が入る (kairos_begin・kairos_update・直接 PATCH が同じ道)
   const patch=await mf.dispatchFetch('https://kairos.test/api/data/pages/'+ids[0],{method:'PATCH',headers:{Authorization:'Bearer test-only-token','Content-Type':'application/json'},body:JSON.stringify({properties:{AIセッション:{url:'https://claude.ai/chat/abc'}}})});
   assert.equal(patch.status,200,await patch.clone().text());
@@ -161,4 +161,13 @@ test('本体API: 🤖 で打刻、クラウドで の処理中節はクラウド
   const wk2=(await api('/api/entry/weekly?weeks=1')).data.weeks[0].startSec;
   assert.equal(wk2.all.n,1);assert.equal(wk2.mac.n,1,'端末別 (dev=mac) の集計');
  }finally{await mf.dispose();}
+});
+
+test('規則 v4 (2026-12-09): 実行環境の Cowork は ☁️ を外した印で、コードの語があっても cowork',()=>{
+ const name='Kairos の 🤖 Claude 起動に追加指示のテキストボックスを追加する';
+ assert.equal(classifyEntry({...sys,name}).entry,'cloud','印が無ければ語で cloud');
+ const c=classifyEntry({...sys,env:['Cowork','Mac'],name});
+ assert.deepEqual([c.entry,c.why],['cowork','実行環境: Cowork']);
+ assert.equal(classifyEntry({...sys,env:['Cowork'],name:'x'},'saito-tools の .py を直す').entry,'cowork','本文の語でも戻らない');
+ assert.equal(launchEntry({...sys,env:['Cowork'],name},'claude',null),'cowork','打刻も同じ判定');
 });
