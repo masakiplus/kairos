@@ -2,11 +2,17 @@
 
 D1版では依頼文に「正本はKairos D1、Notionのコピーは更新しない」と接続先APIを付ける。受け渡し先のAIがD1へ接続するには、別途Kairosの認証が必要。秘密を依頼文には含めない。Mac Chromeからのコピーと、ローカルの検証フォームへの貼り付けで、日本語・改行・D1ページURL・API案内を確認済み。
 
-画面上部の「任せるAI」で Claude → ChatGPT → Antigravity の順に選べる。初回はClaude。選択は端末ごとに保存する。アプリの利用上限を自動検出したり、依頼を自動送信する機能ではない。
+タスクのシートにあるプルダウンと、一覧の上・右クリックメニュー・依存図にあるラジオで **Grok Bot** と **Claude** の 2 択。既定は Grok Bot。選択は端末の `localStorage` キー `kairos_ai_app` に保存する（以前の `chatgpt` / `antigravity` は選択肢に無いので Grok Bot に戻る）。アプリの利用上限を自動検出したり、依頼を自動送信する機能ではない。
 
-Claudeが使えない場合はChatGPT、ChatGPTも使えない場合はAntigravityに切り替える。
+## 2026-12-13 Grok Bot を既定に
+
+- **Grok Bot**: `https://cursor.com/grok-bot/link/v1/prompt?id=<GROK_BOT_ID>&text=<依頼文>` を開く。`GROK_BOT_ID` は `src/app.html` の定数（メインの Grok Bot「ジェノス」）。依頼文はタスク名、説明（メモ）、Kairos のページ URL と id。制御文字は空白にし、Unicode の書式文字（Cf）・異体字セレクタ・U+FFF0–FFF8 は除き、連続空白を詰める。本文は 1000 字、URL 全体は 2000 字以内に切る。空になったときは `Kairosの依頼` を入れる。Grok Bot は Kairos MCP 接続済みなので、まとめてボタンは一覧を貼らず `kairos_list_tasks` を読むよう短く渡す。押したタスクはこれまでどおり AI処理開始 を立ててから開く。チャット URL を AIセッションとして再開する口は無い（毎回プロンプトリンク）。
+- **Claude**: これまでと同じ。Android の intent、Mac の `claude://`、コードの仕事は Claude Code のクラウド（`claude.ai/code/new`）、前回セッションの続きも維持する。Claude 向けの依頼文は変えていない。
+- ChatGPT / Antigravity は画面の選択肢から外した。受け渡し画面のコードは残してあり、直接 `aiProvider` をその値にしたときの回帰テストは維持している。
 
 ## 渡し方
+
+2026-12-13 以降、画面で選べるのは Grok Bot と Claude だけ。ChatGPT / Antigravity の箇条書きは、選択肢から外す前の記録。
 
 - **Claude**: 既存の1タップ起動を維持する。AndroidのintentとMacのClaudeアプリ起動も維持する。
 - **ChatGPT**: 依頼文を表示し「依頼文をコピー」→「ChatGPTを開く」→チャットに貼って送る。Codex専用画面には送らない。通常のHTTPSリンクを使うため、端末の設定によってはブラウザで開く。MacのChatGPTアプリにもコピーした文面を貼れる。
@@ -30,7 +36,7 @@ npm run check:ui
 npm run test:ai
 ```
 
-8件の回帰テストで、既定のClaude起動、各AI向けの文面、先行順、セッションの分離、コピー失敗、選択の保存、コピー時のNotion非更新を確認する。ブラウザ・実機での起動先は端末設定によって異なるため、Androidのアプリ切替とMacの貼付操作を実機で確認する。
+`tests/ai-handoff.test.mjs` で、既定が Grok Bot であること、Grok Bot URL（bot-id・禁止文字の除去・1000字・URL 2000字）、Claude を選んだときの従来の起動、各AI向けの文面、先行順、セッションの分離、コピー失敗、選択の保存を確認する。ブラウザ・実機での起動先は端末設定によって異なるため、Androidのアプリ切替とMacの貼付操作を実機で確認する。
 
 ## Macでの確認
 

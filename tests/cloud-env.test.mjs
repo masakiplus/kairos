@@ -86,6 +86,8 @@ function harness({android=false,mac=false}={}){
  const context={URL,URLSearchParams,isAndroid:android,isMac:mac,ICONS:{claude:'c'},localStorage:{getItem:()=>null,setItem(){}},location:{origin:'https://kairos.test',href:''},
   navigator:{clipboard:{writeText:async s=>{copied.push(s);}}},toast:m=>toasts.push(m),window:{}};
  runInNewContext(helpers+aiHrefSrc,context);
+ // 画面の既定は Grok Bot。ここは Claude のクラウド飛び先を見るので、読み込み後に Claude を選んだ状態で試す
+ runInNewContext('aiProvider="claude"',context);
  return {run:code=>runInNewContext(code,context),context,copied,toasts};
 }
 const qOf=href=>new URLSearchParams(href.slice(href.indexOf('?')+1).split('#')[0]);

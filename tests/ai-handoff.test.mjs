@@ -33,14 +33,30 @@ function harness({ saved, android = false, mac = false, clipboard = async () => 
 }
 const decode = href => JSON.parse(decodeURIComponent(href.slice('#ai-handoff='.length)));
 
-test('既定はClaude。AndroidのintentとMacの既存起動方法を維持', () => {
+test('既定はGrok Bot。未保存・未知・外したアプリの保存値は Grok Bot に戻る', () => {
+  assert.equal(harness().run('aiProvider'), 'grok');
+  assert.equal(harness({saved:'grok'}).run('aiProvider'), 'grok');
+  assert.equal(harness({saved:'claude'}).run('aiProvider'), 'claude');
+  for (const saved of ['invalid', 'chatgpt', 'antigravity']) assert.equal(harness({saved}).run('aiProvider'), 'grok', saved);
+  const h = harness();
+  const sel = h.run('aiSelectHtml()');
+  assert.match(sel, /value="grok" selected/);
+  assert.match(sel, /value="claude"/);
+  assert.doesNotMatch(sel, /ChatGPT|Antigravity|chatgpt|antigravity/);
+  const pick = h.run('aiPickHtml("list")');
+  assert.match(pick, /role="radiogroup"/);
+  assert.match(pick, /value="grok" checked/);
+  assert.match(pick, />Grok Bot</);
+  assert.match(pick, />Claude</);
+});
+
+test('Claudeを選ぶとAndroidのintentとMacの既存起動方法を維持', () => {
   for (const [opts, prefix] of [[{},'https://claude.ai/new?q='],[{android:true},'intent://claude.ai/new?q='],[{mac:true},'claude://claude.ai/new?q=']]) {
     const h = harness(opts);
-    assert.equal(h.run('aiProvider'), 'claude');
+    h.run('aiProvider="claude"');
     assert.ok(h.run('claudeHref(task,"run")').startsWith(prefix));
     assert.match(h.run('taskPrompt(task,"run")'), /read_conversation/);
   }
-  assert.equal(harness({saved:'invalid'}).run('aiProvider'), 'claude');
 });
 
 test('ChatGPT / Antigravityに同じタスク・先行順・更新依頼を渡す', () => {
@@ -59,12 +75,14 @@ test('ChatGPT / Antigravityに同じタスク・先行順・更新依頼を渡�
 });
 
 test('役割・見直し・PJの任意の依頼文も選択したアプリへ', () => {
-  const h = harness({saved:'chatgpt'});
+  const h = harness();
+  h.run('aiProvider="chatgpt"');
   assert.equal(decode(h.run('claudeLink("役割とプロジェクトを見直す")')).prompt, '役割とプロジェクトを見直す');
 });
 
 test('他社のセッションをClaudeへ変換せず、選択したAIと一致する時だけ再開', () => {
   const h = harness({mac:true});
+  h.run('aiProvider="claude"');
   h.context.task = {...task, aiSession:'https://claude.ai/chat/example'};
   assert.ok(h.run('aiHref(task)').startsWith('claude://claude.ai/chat/'));
   h.run('aiProvider="chatgpt"');
@@ -81,7 +99,8 @@ test('他社のセッションをClaudeへ変換せず、選択したAIと一致
 });
 
 test('別AIへのタップとスワイプでは処理中のAPI更新も外部送信もしない', () => {
-  const h = harness({saved:'chatgpt'});
+  const h = harness();
+  h.run('aiProvider="chatgpt"');
   h.run('goClaude(task, aiHref(task))');
   assert.equal(h.node('#aiHandoff').open, true);
   assert.equal(h.context.location.href, 'unchanged');
@@ -91,7 +110,8 @@ test('別AIへのタップとスワイプでは処理中のAPI更新も外部送
 });
 
 test('キャプチャで既存の処理中onclickより先に受け渡しを開く', () => {
-  const h = harness({saved:'antigravity'}), flags = [];
+  const h = harness(), flags = [];
+  h.run('aiProvider="antigravity"');
   const [, handler, capture] = h.listeners.find(([name])=>name==='click');
   assert.equal(capture, true);
   handler({target:{closest:()=>({getAttribute:()=>h.run('aiHref(task)')})},
@@ -104,7 +124,8 @@ test('キャプチャで既存の処理中onclickより先に受け渡しを開�
 test('コピー成功と失敗を区別し、失敗時は手動コピーできる', async () => {
   for (const fail of [false,true]) {
     let copied;
-    const h = harness({saved:'chatgpt', clipboard:async text=>{if(fail) throw Error('denied'); copied=text;}});
+    const h = harness({clipboard:async text=>{if(fail) throw Error('denied'); copied=text;}});
+    h.run('aiProvider="chatgpt"');
     h.run('openAiHandoff(aiHref(task))');
     await h.node('#aiCopy').onclick();
     if (fail) {
@@ -119,9 +140,15 @@ test('コピー成功と失敗を区別し、失敗時は手動コピーでき�
 });
 
 test('選択だけを保存し依頼文を保存しない。リンクを再描画する', () => {
-  const h = harness(); const onChange = h.listeners.find(([type]) => type === 'change')[1]; onChange({ target:{ id:'aiProvider', value:'chatgpt' } });
-  assert.equal(h.run('aiProvider'),'chatgpt'); assert.equal(h.store.get('kairos_ai_app'),'chatgpt');
+  const h = harness(); const onChange = h.listeners.find(([type]) => type === 'change')[1];
+  onChange({ target:{ id:'aiProvider', value:'chatgpt' } });
+  assert.equal(h.run('aiProvider'),'grok', '選択肢に無いアプリは保存しない');
+  assert.equal(h.store.size, 0);
+  onChange({ target:{ id:'aiProvider', value:'claude' } });
+  assert.equal(h.run('aiProvider'),'claude'); assert.equal(h.store.get('kairos_ai_app'),'claude');
   assert.equal(h.store.size,1); assert.equal(h.context.lastSig,''); assert.deepEqual(h.calls,[['render']]);
+  onChange({ target:{ dataset:{ aiApp:'' }, value:'grok' } });
+  assert.equal(h.run('aiProvider'),'grok'); assert.equal(h.store.get('kairos_ai_app'),'grok');
 });
 
 test('保存済みの別AIチャットを開くだけでは処理中にしない', () => {
@@ -140,7 +167,8 @@ test('保存済みの別AIチャットを開くだけでは処理中にしない
 });
 
 test('D1モードの依頼文はD1の正本と認証付きAPIを示し、Notionの更新を求めない',()=>{
- const h=harness({saved:'chatgpt'});
+ const h=harness();
+ h.run('aiProvider="chatgpt"');
  h.context.window={KAIROS_STORAGE:'d1'};h.context.location.origin='https://kairos.test';
  h.context.task={...task,url:'https://kairos.test/?page='+task.id};
  const d=decode(h.run('aiHref(task)'));
@@ -152,7 +180,8 @@ test('D1モードの依頼文はD1の正本と認証付きAPIを示し、Notion�
 });
 
 test('Macは日本語・改行を保持する依頼文付きリンク、既存チャットは継続',()=>{
- const h=harness({saved:'chatgpt',mac:true});
+ const h=harness({mac:true});
+ h.run('aiProvider="chatgpt"');
  h.run('openAiHandoff(aiHref(task))');
  assert.equal(decodeURIComponent(h.node('#aiOpen').href.split('?prompt=')[1]),h.node('#aiHandoffText').value);
  assert.ok(h.node('#aiOpen').href.startsWith('codex://new?prompt='));
@@ -166,7 +195,8 @@ test('Macは日本語・改行を保持する依頼文付きリンク、既存�
 });
 
 test('Androidは共有対応時だけ表示し、取消・失敗を成功としない',async()=>{
- const h=harness({saved:'chatgpt',android:true});
+ const h=harness({android:true});
+ h.run('aiProvider="chatgpt"');
  h.run('openAiHandoff(aiHref(task))');
  assert.equal(h.node('#aiShare').hidden,true);
  let received;
@@ -194,6 +224,7 @@ test('更新の続き（前回のセッション）の文面にもサブタス�
 
 test('前回のClaudeセッションがあっても、新しいチャットで更新を頼める (2026-11-05)', () => {
   const h = harness();
+  h.run('aiProvider="claude"');
   h.context.copyCloudLink = () => h.calls.push(['cloudcopy']);
   h.context.prev = { ...task, aiSession:'https://claude.ai/chat/old' };
   h.run('goClaude(prev, aiHref(prev, "update"), "update")');
@@ -209,6 +240,7 @@ test('前回のClaudeセッションがあっても、新しいチャットで�
 
 test('追加の指示はシートを開いているタスクの依頼文にだけ足す (2026-11-11)', () => {
   const h = harness();
+  h.run('aiProvider="claude"');
   const base = h.run('taskPrompt(task,"run")');
   assert.doesNotMatch(base, /追加の指示/, '空なら従来の文面のまま');
   h.run('aiExtra = { id: task.id, text: "  PR は小さく分ける\\n日本語で  " }');
@@ -233,6 +265,7 @@ test('追加の指示はシートを開いているタスクの依頼文にだ�
 // 2026-11-14: Claude のチャットは前置きを減らす。kairos_begin を案内し、規約の読み直し (/api/storage/agent) を求めない
 test('Claude向けのD1依頼文は kairos_begin を案内し、規約の読み直しを求めない',()=>{
  const h=harness();
+ h.run('aiProvider="claude"');
  h.context.window={KAIROS_STORAGE:'d1'};h.context.location.origin='https://kairos.test';
  h.context.task={...task,url:'https://kairos.test/?page='+task.id};
  const q=decodeURIComponent(h.run('claudeHref(task,"run")').split('?q=')[1]);
@@ -241,4 +274,51 @@ test('Claude向けのD1依頼文は kairos_begin を案内し、規約の読み�
  assert.match(q,/【保存先: Kairos D1】/);
  assert.doesNotMatch(q,/api\/storage\/agent/);
  assert.equal((q.match(/【保存先: Kairos D1】/g)||[]).length,1);
+});
+
+const grokText = (href) => decodeURIComponent(String(href).split('&text=')[1]);
+
+test('Grok Bot の URL は bot-id を使い、禁止文字を除き、1000字と URL 2000字に収める', () => {
+  const h = harness();
+  assert.equal(h.run('GROK_BOT_ID'), '3ed9fde1-68e6-4739-9ab5-84438566e9c3');
+  const cases = [
+    ['a\nb\tc', 'a b c'],
+    ['a\u200Db\u200Bc\uFEFFd', 'abcd'],
+    ['a\u202Eb', 'ab'],
+    ['注意\u26A0\uFE0F', '注意\u26A0'],
+    ['a\uFFF0b\uFFF8c', 'abc'],
+    ['a   b', 'a b'],
+    ['x\u{E0100}y', 'xy'],
+    ['a\uD800b\uDFFFc', 'abc'],
+  ];
+  for (const [input, expected] of cases) {
+    h.context.sample = input;
+    assert.equal(h.run('sanitizeGrokText(sample)'), expected, JSON.stringify(input));
+  }
+  h.context.sample = ' \n\t ';
+  assert.equal(h.run('sanitizeGrokText(sample)'), '');
+  const blank = h.run('grokPromptHref(sample)');
+  assert.equal(grokText(blank), 'Kairosの依頼');
+  assert.ok(blank.startsWith('https://cursor.com/grok-bot/link/v1/prompt?id=3ed9fde1-68e6-4739-9ab5-84438566e9c3&text='));
+  assert.ok(blank.length <= 2000);
+
+  assert.equal(h.run('fitGrokText("a".repeat(1001))').length, 1000);
+  h.context.long = 'あ'.repeat(1001);
+  const longHref = h.run('grokPromptHref(long)');
+  const longText = grokText(longHref);
+  assert.ok(longText.length <= 1000 && longText.length >= 1);
+  assert.ok(longHref.length <= 2000, String(longHref.length));
+  assert.ok(longText.length < 1001);
+
+  h.context.task = { ...task, rawDesc: 'なぜ: メモ\n何を: 確認', env: ['クラウド'], entry: 'cloud' };
+  const taskHref = h.run('aiHref(task,"run")');
+  assert.ok(taskHref.startsWith('https://cursor.com/grok-bot/link/v1/prompt?id=3ed9fde1-68e6-4739-9ab5-84438566e9c3&text='));
+  assert.doesNotMatch(taskHref, /claude\.ai/);
+  const text = grokText(taskHref);
+  assert.match(text, /日本語/);
+  assert.match(text, /https:\/\/www\.notion\.so\/test/);
+  assert.match(text, /なぜ: メモ 何を: 確認/);
+  assert.match(text, new RegExp(task.id));
+  assert.doesNotMatch(text, /read_conversation|\n|\t/);
+  assert.equal([...text].some((ch) => ch.charCodeAt(0) < 32), false);
 });
