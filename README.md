@@ -62,7 +62,7 @@ D1 移行実験の手順と合格条件は [`docs/d1-migration-checks.md`](docs/
 
 ## AIを切り替える
 
-画面上部の「任せるAI」で Claude（既定）／ChatGPT／Antigravity を選べる。ChatGPTとAntigravityは、表示した依頼文をコピーして各アプリへ貼り付ける。[渡し方・セッション・Macでの確認](docs/ai-handoff.md)を参照。
+タスクのシートのプルダウンと、一覧・右クリックメニューのラジオで **Grok Bot（既定）** と **Claude** を選べる。選択は端末の `localStorage`（`kairos_ai_app`）に保存する。Grok Bot はプロンプトリンクで開き、Claude は従来の起動のまま。[渡し方](docs/ai-handoff.md)を参照。
 
 ## MCP コネクタ
 

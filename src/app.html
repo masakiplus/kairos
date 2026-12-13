@@ -161,6 +161,11 @@
   .sheet .grid.flt button.on{background:var(--acc);color:#fff}
   .sheet .grid.flt button.later{opacity:.45}
   .sheet .sect select{margin-left:6px;min-height:30px;padding:3px 8px;border:1px solid var(--sep);border-radius:8px;background:var(--card);color:var(--fg);font:inherit;font-size:12px}
+  /* 任せる AI (Grok Bot / Claude)。一覧のボタンの上と、右クリックメニューにラジオ。タスクのシートはプルダウン */
+  .aipick{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin:0 0 8px;padding:8px 10px;border-radius:12px;background:var(--card);box-shadow:var(--shadow);font-size:13px;font-weight:600}
+  .aipick label{display:inline-flex;align-items:center;gap:6px;min-height:32px;cursor:pointer}
+  .aipick input{width:18px;height:18px;margin:0;accent-color:var(--acc)}
+  .cmenu .aipick{margin:2px 0 4px;padding:4px 6px;box-shadow:none;background:transparent}
   .sheet .grid.sit button.on{background:var(--acc);color:#fff}
   .sec h2.unav{color:var(--mute2)}
   .stale{font-size:12px;color:var(--p2);text-align:center}
@@ -1076,10 +1081,54 @@
   };
 
   // ---- AI app routing (pure helpers; regression tests read this block) ----
-  const AI_APPS = { claude: "Claude", chatgpt: "ChatGPT", antigravity: "Antigravity" };
-  let aiProvider = "claude";
+  // プルダウンとラジオは Grok Bot / Claude の 2 択。既定は Grok Bot。ChatGPT / Antigravity は選択肢から外した（保存値が残っていても既定に戻る）
+  const AI_APPS = { grok: "Grok Bot", claude: "Claude" };
+  let aiProvider = "grok";
   try { const saved = localStorage.getItem("kairos_ai_app"); if (Object.hasOwn(AI_APPS, saved)) aiProvider = saved; } catch (e) {}
   const aiName = () => AI_APPS[aiProvider];
+  // Grok Bot プロンプトリンク (cursor.com)。bot-id はメインの「ジェノス」。text は 1〜1000 文字、URL 全体は 2000 文字以内
+  const GROK_BOT_ID = "3ed9fde1-68e6-4739-9ab5-84438566e9c3";
+  const GROK_PROMPT_PREFIX = "https://cursor.com/grok-bot/link/v1/prompt?id=" + GROK_BOT_ID + "&text=";
+  const GROK_TEXT_MAX = 1000;
+  const GROK_URL_MAX = 2000;
+  const GROK_TEXT_FALLBACK = "Kairosの依頼";
+  // 制御文字（改行・タブ含む）は空白へ。Cf（ZWJ・ZWSP・BOM・双方向制御）・異体字セレクタ・U+FFF0–FFF8 は除く。連続空白は詰めて trim
+  function stripLoneSurrogates(s) {
+    let out = "";
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c >= 0xD800 && c <= 0xDBFF) {
+        const n = s.charCodeAt(i + 1);
+        if (n >= 0xDC00 && n <= 0xDFFF) { out += s[i] + s[i + 1]; i++; }
+        continue;
+      }
+      if (c >= 0xDC00 && c <= 0xDFFF) continue;
+      out += s[i];
+    }
+    return out;
+  }
+  function sanitizeGrokText(input) {
+    let t = stripLoneSurrogates(String(input ?? ""));
+    t = t.replace(/[\p{Cc}\u2028\u2029]/gu, " ");
+    t = t.replace(/\p{Cf}/gu, "");
+    t = t.replace(/[\uFE00-\uFE0F]/g, "");
+    t = t.replace(/[\u{E0100}-\u{E01EF}]/gu, "");
+    t = t.replace(/[\uFFF0-\uFFF8]/g, "");
+    return t.replace(/ +/g, " ").trim();
+  }
+  function fitGrokText(input) {
+    let t = sanitizeGrokText(input);
+    if (!t) t = GROK_TEXT_FALLBACK;
+    if (t.length > GROK_TEXT_MAX) t = t.slice(0, GROK_TEXT_MAX);
+    const budget = GROK_URL_MAX - GROK_PROMPT_PREFIX.length;
+    const encLen = (s) => encodeURIComponent(s.replace(/[\uD800-\uDBFF]$/, "")).length;
+    while (t.length && encLen(t) > budget) t = t.slice(0, -1);
+    t = t.replace(/[\uD800-\uDBFF]$/, "").trim();
+    return t || GROK_TEXT_FALLBACK;
+  }
+  function grokPromptHref(text) {
+    return GROK_PROMPT_PREFIX + encodeURIComponent(fitGrokText(text));
+  }
   // 追加の指示 (2026-11-11): タスクのシートの「追加の指示」欄に書いた文を、🤖 の依頼文の末尾に【追加の指示】として足す。
   // 効くのは開いているシートのタスクだけ。シートを閉じる・別のタスクを開くと消える (依頼文と同じく端末には保存しない)
   const AI_EXTRA_MAX = 800;
@@ -1151,6 +1200,18 @@
         chain.map((c, i) => `${i + 1}. ${c.name}（${c.url}）`).join("、") +
         "」→ 最後に本タスク の順で進めてください。各タスクを終えるたびに操作規約どおり完了処理をし、判断が要る・人の手が要る・失敗した時点で止まって報告してください。";
     }
+    // Grok Bot は Kairos MCP 接続済みで、プロンプトリンクは 1000 字・URL 2000 字が上限。名前・メモ・ページだけ渡す
+    if (provider === "grok") {
+      const memo = sanitizeGrokText(t.rawDesc || "").slice(0, 160);
+      const id = String(t.id || "").replace(/-/g, "");
+      const what = mode === "update"
+        ? "内容（期日・実行環境・説明・サブタスク）を見直して更新してください。"
+        : (mode === "run" && chain && chain.length)
+          ? "先行から順に進めてください。先行: " + chain.map((c) => `${c.name}（${c.url || ""}）`).join("、") + "。"
+          : "進めてください。";
+      const d1 = (typeof window !== "undefined" && window.KAIROS_STORAGE === "d1") ? "正本はKairosのD1です。Notionは更新しないでください。" : "";
+      return withExtra(t, `「${t.name}」を${what}ページ: ${page} id: ${id}${memo ? " メモ: " + memo : ""}。Kairos MCPで本文を読み、操作規約どおり処理し、終わるときAI処理開始を空にしてください。${d1}`);
+    }
     const handoff = provider === "claude-code"
       ? "Kairos から渡したので AI処理開始 が立っています。まずこのセッションの URL（claude.ai/code/…）をタスクの AIセッション に書いてください。"
       : provider === "claude"
@@ -1162,12 +1223,14 @@
   function claudeHref(t, mode, chain) {
     if (aiProvider === "claude" && isCloudTask(t)) return cloudHref(t, mode, chain);
     const q = taskPrompt(t, mode, chain);
+    if (aiProvider === "grok") return grokPromptHref(q);
     if (aiProvider !== "claude") return handoffHref(q);
     return claudeLink(q);
   }
   // 役割・見直し・依存など、任意の依頼文も同じアプリ選択を使う。
   function claudeLink(q) {
     q = storagePrompt(q, aiProvider === "claude");
+    if (aiProvider === "grok") return grokPromptHref(q);
     if (aiProvider !== "claude") return handoffHref(q);
     const web = "https://claude.ai/new?q=" + encodeURIComponent(q);
     if (isAndroid) return "intent://claude.ai/new?q=" + encodeURIComponent(q) +
@@ -1217,7 +1280,7 @@
   }
   // 過去に Claude で扱ったタスク (AIセッション あり) は、進める／更新する も **そのセッションの続き** で始める (2026-10-08 利用者の指示)。
   // 既存チャットには文面を URL で渡せないので、文面はクリップボードに入れて「貼って送る」運用にする。新しいチャットで始めたいときはシートの別リンク
-  function aiHref(t, mode = "run", chain) { return aiProvider !== "claude" ? handoffHref(taskPrompt(t, mode, chain), sessionProvider(t.aiSession) === aiProvider ? t.aiSession : null) : sessionProvider(t.aiSession) === "claude" ? sessionHref(t.aiSession) : claudeHref(t, mode, chain); }
+  function aiHref(t, mode = "run", chain) { return aiProvider === "grok" ? grokPromptHref(taskPrompt(t, mode, chain, "grok")) : aiProvider !== "claude" ? handoffHref(taskPrompt(t, mode, chain), sessionProvider(t.aiSession) === aiProvider ? t.aiSession : null) : sessionProvider(t.aiSession) === "claude" ? sessionHref(t.aiSession) : claudeHref(t, mode, chain); }
   function aiPrompt(t, mode = "run") {
     const page = t.url || (location.origin + "/?page=" + t.id.replace(/-/g, ""));
     return storagePrompt(withExtra(t, mode === "update"
@@ -1232,7 +1295,7 @@
   // fresh=true (2026-11-05): 前回のセッションがあっても新しいチャットで始める (シートの data-fresh と同じ)。AIセッション は Worker が空にする
   function goClaude(t, href, mode = "run", fresh = false) {
     if (href.startsWith("#ai-handoff=")) { openAiHandoff(href); return; }
-    const resume = !fresh && sessionProvider(t.aiSession) === "claude";
+    const resume = !fresh && aiProvider === "claude" && sessionProvider(t.aiSession) === "claude";
     markAi(t, mode, resume);
     if (resume) copyPrompt(t, mode);
     else copyCloudLink(href);
@@ -1269,9 +1332,11 @@
   }
   // 任せるAI (2026-11-03): ヘッダーから外し、タスクのシートの「🤖 … に任せる」の横へ移した。シートは描き直すので change は document で拾う
   const aiSelectHtml = () => `<select id="aiProvider" aria-label="任せるAI">${Object.entries(AI_APPS).map(([k, n]) => `<option value="${k}"${k === aiProvider ? " selected" : ""}>${n}</option>`).join("")}</select>`;
-  document.addEventListener("change", (e) => { if (e.target && e.target.id === "aiProvider") setAiProvider(e.target.value); });
+  // ボタンだけの箇所（一覧の先頭・右クリックメニュー・依存図）用。グループ名を分け、画面に複数あっても選択がぶつかない
+  const aiPickHtml = (group) => `<div class="aipick" data-nopg role="radiogroup" aria-label="任せるAI">${Object.entries(AI_APPS).map(([k, n]) => `<label><input type="radio" name="kairosAi_${group}" data-ai-app value="${k}"${k === aiProvider ? " checked" : ""}>${n}</label>`).join("")}</div>`;
+  document.addEventListener("change", (e) => { const el = e.target; if (el && (el.id === "aiProvider" || (el.dataset && el.dataset.aiApp != null))) setAiProvider(el.value); });
   function setAiProvider(selected) {
-    if (!Object.hasOwn(AI_APPS, selected)) return;
+    if (!Object.hasOwn(AI_APPS, selected) || selected === aiProvider) return;
     aiProvider = selected;
     try { localStorage.setItem("kairos_ai_app", selected); } catch (e) {}
     // 選択を変えた時だけ一覧のリンクも作り直す。
@@ -1280,6 +1345,8 @@
       if ($("#claudeRun") && sheetTask) openSheet(sheetTask, todayStr);
       else closeSheet();
     }
+    const menu = $("#cmenu");
+    if (menu && !menu.hidden && cmTask) openCmenu(cmTask, parseFloat(menu.style.left) || 8, parseFloat(menu.style.top) || 8);
   }
   document.addEventListener("click", (e) => {
     const a = e.target.closest('a[href^="#ai-handoff="]');
@@ -1455,7 +1522,7 @@
     const S0 = currentSit(); const sig = [view, today, searchQ, projInfoAt, JSON.stringify(filt), tasks.length, S0.place, S0.tools.join(","), (S0.withs || []).join(","), COMPANIONS.join(","), S0.morning, WIDE.matches, pjSel, [...focusSkip].join(","), habitsAt, JSON.stringify(doingCell), sigOf(tasks)].join("\u0001");
     if (sig === lastSig && list.children.length) return; // 同じ中身なら触らない (スクロール位置も保たれる)
     lastSig = sig;
-    if (view === "search" && !searchQ.trim()) { list.innerHTML = '<div class="empty">検索語を入れてください</div>'; return; }
+    if (view === "search" && !searchQ.trim()) { list.innerHTML = aiPickHtml("list") + '<div class="empty">検索語を入れてください</div>'; return; }
     // 着手中 (2026-11-05): 内訳は畳む前の行で数え、親子は 1 行に畳み、重複らしき組を拾う
     const wipSum = view === "doing" ? wipSummary(tasks, today) : null;
     doingCtx = null;
@@ -1465,7 +1532,7 @@
       gridH = gridHtml(placeGrid(tasks, PHONE_ENV, unavailWhy), doingCell); // マス目は絞る前の全行で数える
       if (doingCell) tasks = tasks.filter((t) => cellMatch(t, doingCell, PHONE_ENV));
     }
-    if (!tasks.length && !(view === "project" && (projInfo || []).some((p) => p.closable || p.stalled))) { list.innerHTML = `<div class="empty">${filterOn(filt) ? "絞り込みに合うタスクはありません" : view === "search" ? "見つかりません" : "なし"}</div>`; return; }
+    if (!tasks.length && !(view === "project" && (projInfo || []).some((p) => p.closable || p.stalled))) { list.innerHTML = aiPickHtml("list") + `<div class="empty">${filterOn(filt) ? "絞り込みに合うタスクはありません" : view === "search" ? "見つかりません" : "なし"}</div>`; return; }
     // 今日やる は 期限切れ／今日 で区切る。他は 期日あり／なし
     let secs;
     if (view === "search") {
@@ -1565,7 +1632,7 @@
     } else body = shown.map(secHtml).join("");
     if (focus) body = focusHtml(focus, today) + (body ? `<h2 class="nexth">このあと</h2>` : "") + body;
     if (view === "today") body += habitStripHtml(today);
-    list.innerHTML = metaHtml(view) + (wipSum ? wipMeterHtml(wipSum) : "") + gridH + body +
+    list.innerHTML = aiPickHtml("list") + metaHtml(view) + (wipSum ? wipMeterHtml(wipSum) : "") + gridH + body +
       `<div class="hint">丸タップ＝完了 ／ 右スワイプ＝🤖 ${aiName()} に進めてもらう ／ 左スワイプ＝明日へ ／ タップ＝メニュー ／ 右クリック・長押し＝すぐ操作</div>`;
     // 横長で今日やるに入ったときは、いまの1つの詳細を右に開いておく (デザイン: いまの1枚＋詳細)
     if (focus && viewChanged && WIDE.matches && $("#sheetWrap").hidden) openSheet(focus, today);
@@ -1700,6 +1767,7 @@
   // 一覧の渡し方: Claude は Kairos コネクタで画面と同じ一覧を自分で読める (12 件で切れない)。絞り込み中と、ほかの AI アプリには従来どおり名前と URL を貼る
   function metaList(v, ts) {
     if (aiProvider === "claude" && !filterOn(filt)) return `対象: Kairos コネクタの kairos_list_tasks（view=${v}）で読める一覧（いま ${ts.length} 件）。ここには貼っていないので、最初に自分で読んでください。`;
+    if (aiProvider === "grok" && !filterOn(filt)) return `対象: kairos_list_tasks（view=${v}、いま ${ts.length} 件）。Kairos MCP で読んでください。`;
     return `対象 ${ts.length} 件: ${taskLines(ts)}`;
   }
   // まとめてボタンの指紋 (2026-11-27): 一覧（未完了の id・ステータス・開始日・期日・AIセッション・子の数）の指紋。前回押したときと同じなら知らせて、押す前に確かめる
@@ -1724,12 +1792,14 @@
     // タスクのタブ (静かな時間・今日やる・今日できる・着手中・Mac待ち・委任) は同じ 3 段の型で渡し、違いは「このタブの範囲」の 1〜3 文だけ (2026-11-25)
     const S = currentSit();
     const sit = `いまの状況: ${S.place}・${S.tools.map((x) => TOOL_LABEL[x] || x).join("・")}${S.quiet ? "・静かな時間" : ""}`;
-    const ask = (tab, list, scope) => skill
+    const ask = (tab, list, scope) => aiProvider === "grok"
+      ? `Kairos「${tab}」をまとめて片付けてください。${list} 範囲: ${scope} ${sit} 全量を把握し、AI だけで片付け、人の手が要るものだけ聞いてください。`
+      : skill
       ? `kairos-matome スキルで、Kairos「${tab}」をまとめて片付けてください。流れ: ${META_FLOW}。手順はスキルのとおりです（ここには書きません）。\n\n${list}\nこのタブの範囲: ${scope}\n${sit}`
       : `Kairos「${tab}」をまとめて片付けてください。\n\n${list}\nこのタブの範囲: ${scope}\n${sit}\n\n進め方\n${metaSteps(META_PHASES())}`;
     if (mr.length) {
       return metaBtn("morning", ai + " と静かな時間にまとめて片付ける", "AI で終わるものは完了まで、相談が要るものは準備まで",
-        ask("静かな時間", `候補（早朝向き）: ${taskLines(mr)}`, `静かな時間（深夜・早朝。家にいて家族は起きていない・音は出せない・時間はかけられる）。最初に着手中${skill ? "（view=doing）" : ""}を見て、実は終わっているもの・AI だけで閉じられるものを先に閉じてから候補に移る。第2段は時間・件数では区切らず最後まで進める（大きいものはサブタスクに分け、AI だけで進む子は続けて進める。10 件ごとに 1 行で経過を出して続ける）。第3段では電話・家族への相談・音の出る作業はしない: 下調べと選択肢づくりまで進めて問いを本文に書き 人対応 にし、判断は最後にまとめて聞く。`));
+        ask("静かな時間", aiProvider === "grok" ? `候補（早朝向き）${mr.length} 件。Kairos MCP の kairos_list_tasks で読んでください。` : `候補（早朝向き）: ${taskLines(mr)}`, `静かな時間（深夜・早朝。家にいて家族は起きていない・音は出せない・時間はかけられる）。最初に着手中${skill ? "（view=doing）" : ""}を見て、実は終わっているもの・AI だけで閉じられるものを先に閉じてから候補に移る。第2段は時間・件数では区切らず最後まで進める（大きいものはサブタスクに分け、AI だけで進む子は続けて進める。10 件ごとに 1 行で経過を出して続ける）。第3段では電話・家族への相談・音の出る作業はしない: 下調べと選択肢づくりまで進めて問いを本文に書き 人対応 にし、判断は最後にまとめて聞く。`));
     }
     if (v === "today") {
       if (!ts.length) return "";
@@ -1742,6 +1812,8 @@
       // 実際に AI が進められる量 (239 件中 AI で進む候補 30 件超) に対して選ぶ範囲が狭すぎた。3 つの一覧を合わせて全量から選び、時間で区切る
       const full = aiProvider === "claude" && !filterOn(filt)
         ? `対象: Kairos コネクタの kairos_list_tasks で view=can（今日できる・いま ${ts.length} 件）・view=today（期日が今日・期限切れ）・view=mac（Mac待ち）の 3 つを読み、重複を除いて全体を見てください。ここには貼っていないので、最初に自分で読んでください。`
+        : aiProvider === "grok" && !filterOn(filt)
+        ? `対象: kairos_list_tasks の view=can（今日できる・いま ${ts.length} 件）・view=today・view=mac。Kairos MCP で読んでください。`
         : metaList("can", ts);
       return metaBtn("can", ai + " と全量から選んで進める", "期日が今日・超過と Mac待ち も含めて選び、そのまま実行",
         ask("今日できる", full, "3 つの一覧を合わせた全量から、今やるべきものを選んで実際に進める。優先順は 期日が今日・超過 → 後続を塞いでいる → Mac待ち → 期日が近い。同じ用件の重複は 1 件に統合してから進める。第1段で選んだものを理由つきで見せ（外すものは番号で言ってもらえば止める）、第2段は時間・件数では区切らず最後まで進める（大きいものはサブタスクに分け、AI だけで進む子は続けて進める。10 件ごとに 1 行で経過を出して続ける）。手を付けたものは 開始日 を今日に、開始日が空のものは着手できる日を置き、選ばなかったものは触らない。"));
@@ -1751,7 +1823,7 @@
       // 🖥 Mac待ち (2026-11-17): Mac・ブラウザのつながるチャット (デスクトップアプリ) に渡すボタン。Mac待ち があるときだけ足す
       const mw = ts.filter((t) => t.status === "Mac待ち");
       const macBtn = mw.length ? metaBtn("mac", `Mac待ち ${mw.length} 件を Mac のつながる ${ai} で進める`, "デスクトップアプリから開く。届けば AI が完了まで",
-        ask("Mac待ち", skill && !filterOn(filt) ? `対象: kairos_list_tasks の view=mac（いま ${mw.length} 件）。最初に自分で読んでください。` : `対象 ${mw.length} 件: ${taskLines(mw)}`, "AI の手番のまま、Mac・ブラウザに届かず止まったもの。最初に Mac とブラウザに届くか確かめ、届かなければ何もせず理由を 1 行で伝えて終える。それでも届かなかったものは Mac待ち のまま、届かなかった先を note に 1 行残す。")) : "";
+        ask("Mac待ち", skill && !filterOn(filt) ? `対象: kairos_list_tasks の view=mac（いま ${mw.length} 件）。最初に自分で読んでください。` : aiProvider === "grok" && !filterOn(filt) ? `対象: kairos_list_tasks の view=mac（いま ${mw.length} 件）。Kairos MCP で読んでください。` : `対象 ${mw.length} 件: ${taskLines(mw)}`, "AI の手番のまま、Mac・ブラウザに届かず止まったもの。最初に Mac とブラウザに届くか確かめ、届かなければ何もせず理由を 1 行で伝えて終える。それでも届かなかったものは Mac待ち のまま、届かなかった先を note に 1 行残す。")) : "";
       return macBtn + metaBtn("doing", ai + " とまとめて片付ける", "終わっているものを閉じ、残りは AI が代行して要所だけ聞く",
         ask("着手中", metaList("doing", ts), "進行中・人対応（件数の上限は持たない）。各件の本文と AIセッション の結末を読み、実は終わっているものは第1段で片付けに分けて閉じる。「続ける／未着手に戻す／待ちにする（相手）」が割れるものだけ聞く。"));
     }
@@ -1761,6 +1833,7 @@
       const lines = ps.slice(0, 12).map((p, i) => `${i + 1}. ${p.label}（${p.url}${p.goal ? "" : "、ゴール未記入"}${p.unordered ? "、順番未整理" : ""}${p.stalled ? "、次のアクションなし" : ""}）`).join("、") + (ps.length > 12 ? `、…ほか ${ps.length - 12} 件` : "");
       return metaBtn("project", ai + " とまとめて片付ける", "PJ の棚卸し（ゴール・次の一手・順番）",
         skill ? `projects-qa-review スキルで、Kairos の進行中のプロジェクト ${ps.length} 件を棚卸ししてください。進め方はスキルのとおりです（ここには書きません）。`
+          : aiProvider === "grok" ? `進行中のプロジェクト ${ps.length} 件を棚卸ししてください。Kairos MCP で Projects を読み、対応ゴール・次のアクション・先行タスクの順番を確認してください。`
           : `進行中のプロジェクト ${ps.length} 件を棚卸ししたいです: ${lines}。PJ ごとに「対応ゴールは妥当か／次のアクションは 1 件決まっているか／タスクの順番（先行タスク）は整理されているか／保留やクローズにしないか」を確認してください。Projects に書くのは ステータス、Tasks には 先行タスク・開始日・期日 だけ。\n\n進め方\n${metaSteps(META_TIDY())}`);
     }
     if (v === "delegated") {
@@ -1774,9 +1847,12 @@
       // 全役割に石が置いてあり、まだ達成しきっていない週は「決め直す」ではなく「進み具合を見る」(日曜の統合棚卸しと二重に走って空振りした 2026-11-08 の再発防止)
       if (roleList.length && roleList.every((r) => r.stone) && (s.done || 0) < (s.total || 0))
         return metaBtn("roles-progress", ai + " と今週の石の進み具合を見る", `今週の石 ${s.total} 本は決まっています。進めるだけ`,
-          `Kairos 🧭 Roles（${db}）の今週の石（今週の目標）は全役割で決まっています。石は決め直さず、進み具合だけ確認してください。\n\n進め方\n${metaSteps(["各役割の石のタスクの状態と本文を読み、終わっているものは完了処理する。", "未着手・止まっている石は、AI にできる所まで進め、本人が次にやる 1 手を本文に書く。", "達成済みの役割だけ、次の石を" + (skill ? " weekly-role-review スキルの手順で" : "一問一答で") + "決める。", META_ASK, META_REPORT])}`);
+          aiProvider === "grok"
+            ? `Kairos 🧭 Roles（${db}）の今週の石は全役割で決まっています。石は決め直さず、Kairos MCP で進み具合だけ確認してください。`
+            : `Kairos 🧭 Roles（${db}）の今週の石（今週の目標）は全役割で決まっています。石は決め直さず、進み具合だけ確認してください。\n\n進め方\n${metaSteps(["各役割の石のタスクの状態と本文を読み、終わっているものは完了処理する。", "未着手・止まっている石は、AI にできる所まで進め、本人が次にやる 1 手を本文に書く。", "達成済みの役割だけ、次の石を" + (skill ? " weekly-role-review スキルの手順で" : "一問一答で") + "決める。", META_ASK, META_REPORT])}`);
       return metaBtn("roles", ai + " とまとめて片付ける", "週次役割レビュー（今週の石の達成と来週の石）",
         skill ? `weekly-role-review スキルで、週次の役割レビューをお願いします（Kairos 🧭 Roles: ${db}）。進め方はスキルのとおりです（ここには書きません）。`
+          : aiProvider === "grok" ? `週次の役割レビューをお願いします。Kairos 🧭 Roles（${db}）。Kairos MCP で各役割の今週の石の達成を確認し、来週の石を 1 つずつ決めて今週の目標に書いてください。`
           : `週次の役割レビューをお願いします。Kairos 🧭 Roles（${db}）の各役割について、今週の目標（今週の石）の達成を確認し、来週の石を役割ごとに 1 つ一問一答で決めて、今週の目標 に「〜M/D：<タスク名> → Tasks <page_id>」の書式で書き直してください。石は必ず ✅ Tasks の既存タスク（無ければ起票）に紐づけること。作業記録は関連タスクの本文に追記してください。`);
     }
     if (v === "review") {
@@ -1785,7 +1861,9 @@
       const sub = qs.length ? `残り ${qs.length} 問。調べてわかることは聞かず、選択肢だけ出してもらう` : "提案中・提示済みの未決を、選ぶだけの形にしてもらう";
       const steps = metaSteps([...REVIEW_POLICY, `その場で決めきれない未決は、Decisions の 問い の末尾に選択肢を書いて残す（Kairos の決めるタブでタップで選べる）: ${OPT_FORMAT}`]);
       const how = skill ? "進め方はスキルのとおりです（ここには書きません）: 未決と答え合わせは decisions-qa-review、クローズ候補は projects-qa-review、繰り越しは tasks-qa-review。" : `進め方\n${steps}`;
-      return metaBtn("review", label, sub, qs.length
+      return metaBtn("review", label, sub, aiProvider === "grok"
+        ? (qs.length ? `Kairos「決める」の残り ${qs.length} 問を片付けてください。Kairos MCP で未決を読み、調べてわかるものは聞かず、選択肢だけ残してください。` : "Kairos 🧠 Decisions の提案中・提示済みの未決を、古いものから片付けてください。Kairos MCP で読んでください。")
+        : qs.length
         ? `Kairos「決める」の残り ${qs.length} 問を片付けたいです。\n\n${how}\n\n問い\n${reviewItems(qs)}`
         : skill ? "decisions-qa-review スキルで、Kairos 🧠 Decisions の 提案中・提示済み の未決を、古いものから片付けてください。進め方はスキルのとおりです（ここには書きません）。"
           : `Kairos 🧠 Decisions の 提案中・提示済み の未決を、古いものから見直したいです。\n\n進め方\n${steps}`);
@@ -1835,7 +1913,7 @@
       const next = st.state === "done" ? `<div class="snext"><button data-rolepick="${r.id}">${ICONS.check} 達成 — 次の石を置く<small>${(r.candidates || []).length ? `この役割の未完了 ${(r.candidates || []).length} 件から` : "候補なし"}</small></button><a href="${nextStoneHref(r)}" data-ext>${aiIcon()} ${aiName()} と決める</a></div>` : "";
       return `<button class="stone ${st.state}" data-rolestone="${r.id}">${ring}<span class="sb"><span class="sl">今週の石${st.until ? ` 〜${esc(st.until)}` : ""}</span><span class="sn">${st.icon ? st.icon + " " : ""}${esc(st.name)}</span></span><span class="ss ${st.state}">${lab}</span></button>${next}`;
     };
-    list.innerHTML = metaHtml("roles") + `<div class="rsum"><span>今週の石 ${s.total} 本 — 達成 ${s.done} ・ 進行中 ${s.doing} ・ 未着手 ${s.todo}</span><b>週の実行 ${pct}%</b><a href="#" data-quad>象限 ›</a></div>` +
+    list.innerHTML = aiPickHtml("roles") + metaHtml("roles") + `<div class="rsum"><span>今週の石 ${s.total} 本 — 達成 ${s.done} ・ 進行中 ${s.doing} ・ 未着手 ${s.todo}</span><b>週の実行 ${pct}%</b><a href="#" data-quad>象限 ›</a></div>` +
       rolesData.roles.map((r) => `<div class="rc${!r.stone && !r.mission ? "" : ""}" data-role="${r.id}">
         <div class="rt"><div class="rn">${r.icon ? r.icon + " " : ""}${esc(r.name)}</div><div class="rk" data-rolepj title="PJ の一覧を開く">PJ ${r.pj} · 今日 ${r.today} ▾</div></div>
         <div class="rpj${rolePjOpen.has(r.id) ? " open" : ""}">${(r.projects || []).map((p) => `<button data-rpj="${p.id}"><span class="t">${esc(p.label)}</span><small>${p.closable ? "クローズ候補" : p.stalled ? "停止" : `未完了 ${p.open}`}</small>${p.open > 1 ? "<span style=\"color:var(--acc)\">🔗</span>" : ""}</button>`).join("") || '<button disabled><span class="t" style="color:var(--mute)">進行中の PJ なし</span></button>'}</div>
@@ -2177,14 +2255,14 @@ ${reviewItems(ver, 12)}`);
     const chipBar = Object.keys(counts).length > 1 || reviewLater.size ? `<div class="kchips"><button data-kind="" class="${reviewKind ? "" : "on"}">すべて<span class="n">${all.length}</span></button>${chips}</div>` : "";
     if (!qs.length) {
       const laterN = all.filter((q) => reviewLater.has(q.kind)).length;
-      list.innerHTML = metaHtml("review") + chipBar + `<div class="empty">${total ? "今日の問いは以上です 🎉" : "いま決める問いはありません"}${laterN ? `<div style="font-size:13px;color:var(--mute);margin-top:6px">後回しにした ${laterN} 問は、上のチップから戻せます</div>` : ""}</div>` + reviewPrepHtml();
+      list.innerHTML = aiPickHtml("review") + metaHtml("review") + chipBar + `<div class="empty">${total ? "今日の問いは以上です 🎉" : "いま決める問いはありません"}${laterN ? `<div style="font-size:13px;color:var(--mute);margin-top:6px">後回しにした ${laterN} 問は、上のチップから戻せます</div>` : ""}</div>` + reviewPrepHtml();
       return;
     }
     const q = qs[0], K = KIND[q.kind] || { ic: "❓", t: q.label || "" };
     const fig = reviewFig(q);
     const ctx = fig ? "" : (q.ctx || []).map(([k, v]) => `<div><b>${esc(k)}</b>${esc(String(v))}</div>`).join("");
     const needNote = q.kind !== "project-close";
-    list.innerHTML = metaHtml("review") + chipBar + `<div class="rvp"><div class="bar"><i style="width:${total ? Math.round(done / total * 100) : 0}%"></i></div><span>${done + 1} / ${total} 問</span></div>
+    list.innerHTML = aiPickHtml("review") + metaHtml("review") + chipBar + `<div class="rvp"><div class="bar"><i style="width:${total ? Math.round(done / total * 100) : 0}%"></i></div><span>${done + 1} / ${total} 問</span></div>
       <div class="rvc in" data-qid="${q.id}" data-kind="${q.kind}">
         <div class="kb ${q.kind}"><span>${K.ic} ${K.t}</span><small>${esc(q.db)}${q.label && q.label !== K.t ? " · " + esc(q.label) : ""}</small><a href="${q.url}" target="_blank" rel="noopener" style="color:rgba(255,255,255,.85);text-decoration:none;font-weight:500">開く ↗</a></div>
         <div class="rq">${reviewAsk(q)}</div>
@@ -2324,7 +2402,7 @@ ${numbered([...REVIEW_POLICY, goal])}`);
     const claude = `<a href="${claudeLink(`PJ「${D.project.name}」（${D.project.url}）のタスクの依存関係（先行タスク）を見直したいです。各タスクの順序を確認して、先行→後続の関係を足す・外す、日付の矛盾（後続の期日が先行より前）を直す、を一緒にやってください。終わったら操作規約どおり更新。`)}" data-ext><span class="ic">${aiIcon()}</span>依存を足す・外す（${aiName()} へ）</a>`;
     list.innerHTML = head + (warn ? warn : "") + `<div class="dwrap">${n}<div class="dbox">${g}</div></div>` +
       `<div class="dleg"><span><i style="width:12px;height:8px;border-radius:2px;background:var(--accbg);border:1.5px solid var(--acc);box-sizing:border-box"></i>開始→期日</span><span><i style="width:12px;height:8px;border-radius:2px;background:var(--acc)"></i>完了</span><span><i style="width:8px;height:8px;transform:rotate(45deg);background:var(--card);border:1.5px solid var(--acc);box-sizing:border-box"></i>期日のみ</span><span><i style="width:12px;height:2px;background:#9a9aa0"></i>先行→後続</span><span><i style="width:12px;height:8px;border-radius:2px;background:#fde7e5;border:1.5px solid #d0342c;box-sizing:border-box"></i>矛盾</span>${wide ? "" : "<span>横にスワイプで先の週へ</span>"}</div>` +
-      `<div class="dfix">${fixes}${claude}</div><div class="hint">行をタップ＝メニュー ／ ${ts.length} 件を先行が上になる順で${depsShowDone ? "" : `（完了 ${D.tasks.length - ts.length} 件は隠しています）`}</div>`;
+      `<div class="dfix">${aiPickHtml("deps")}${fixes}${claude}</div><div class="hint">行をタップ＝メニュー ／ ${ts.length} 件を先行が上になる順で${depsShowDone ? "" : `（完了 ${D.tasks.length - ts.length} 件は隠しています）`}</div>`;
     const box = list.querySelector(".dbox"); if (box) box.scrollLeft = wide ? 0 : Math.max(0, X(today) - 30);
   }
   // 🔗 1 タスク中心の 3 列 (C-11a): 先行 → 本タスク → 後続。ノードをタップで中心を移す／本タスクはメニュー
@@ -2349,7 +2427,7 @@ ${numbered([...REVIEW_POLICY, goal])}`);
       <div class="col"><div class="cap" style="text-align:center">本タスク</div>${gNode(G.task, true, today)}</div>
       <div class="col" data-col="succ"><div class="cap" style="text-align:right">後続 ${G.succs.length}</div>${G.succs.map((t) => gNode(t, false, today)).join("") || '<div class="emp">後続なし</div>'}</div></div>`;
     list.innerHTML = head + cols +
-      `<div class="dfix">${G.project ? `<button data-gdeps="${G.project.id}"><span class="ic">🔗</span>この PJ の全タスクを依存順に見る</button>` : ""}<a href="${claudeLink(`「${G.task.name}」（${G.task.url}）の先行タスク・後続タスクを足す・外すを手伝ってください。依存（先行タスク リレーション）を見直して、終わったら操作規約どおり更新。`)}" data-ext><span class="ic">${aiIcon()}</span>依存を足す・外す（${aiName()} へ）</a></div>
+      `<div class="dfix">${aiPickHtml("graph")}${G.project ? `<button data-gdeps="${G.project.id}"><span class="ic">🔗</span>この PJ の全タスクを依存順に見る</button>` : ""}<a href="${claudeLink(`「${G.task.name}」（${G.task.url}）の先行タスク・後続タスクを足す・外すを手伝ってください。依存（先行タスク リレーション）を見直して、終わったら操作規約どおり更新。`)}" data-ext><span class="ic">${aiIcon()}</span>依存を足す・外す（${aiName()} へ）</a></div>
       <div class="hint">左右のタスクをタップ＝そのタスクを中心に ／ 中央をタップ＝メニュー</div>`;
     // 直交線: 先行の右端 → 中央の左端、中央の右端 → 後続の左端
     requestAnimationFrame(() => {
@@ -2874,7 +2952,7 @@ ${numbered([...REVIEW_POLICY, goal])}`);
     }).catch(() => { const box = $("#descBox"); if (box && !t.rawDesc) box.innerHTML = `<div class="dtext" style="color:var(--mute)">概要を取得できませんでした</div>`; });
     // 2026-10-04: preventDefault せず、アンカーの既定動作で intent:// へ飛ばす (クリックの文脈をそのまま使うのが一番確実)。印は投げっぱなし、シートは少し遅れて閉じる
     // data-fresh (2026-10-08): 新しいチャットで始める。AIセッション は Worker が空にして、新しい Claude が書き直す。それ以外で AIセッション があれば前回の続き (resume)
-    $("#sheet").querySelectorAll("a[data-ai]").forEach((a) => a.onclick = () => { const resume = sessionProvider(t.aiSession) === "claude" && !a.dataset.fresh; markAi(t, a.dataset.mode || "run", resume); if (resume) copyPrompt(t, a.dataset.mode || "run"); setTimeout(() => { closeSheet(); render(todayStr); }, 400); });
+    $("#sheet").querySelectorAll("a[data-ai]").forEach((a) => a.onclick = () => { const resume = aiProvider === "claude" && sessionProvider(t.aiSession) === "claude" && !a.dataset.fresh; markAi(t, a.dataset.mode || "run", resume); if (resume) copyPrompt(t, a.dataset.mode || "run"); setTimeout(() => { closeSheet(); render(todayStr); }, 400); });
     // 追加の指示 (2026-11-11): 打つたびに 🤖 のリンクを作り直す。アンカーの既定動作で飛ぶので、押す前に href へ入っている必要がある
     const ex = $("#aiExtra"); if (ex) ex.oninput = () => {
       aiExtra = { id: t.id, text: ex.value.slice(0, AI_EXTRA_MAX) };
@@ -3154,6 +3232,7 @@ ${numbered([...REVIEW_POLICY, goal])}`);
   }
   $("#list").addEventListener("click", (e) => {
     if (swiping) return;
+    if (e.target.closest(".aipick")) return; // 任せる AI のラジオ。行を開いたりタブを動かしたりしない
     // 🔁 習慣 (2026-11-05): 記録・詳細・習慣タブへ。今日やるの帯と習慣タブの両方から
     const hlg = e.target.closest("[data-hlog]"); if (hlg) { logHabit(hlg.dataset.hlog, hlg); return; }
     const hid = e.target.closest("[data-hid]"); if (hid) { const hh = habitsData && habitsData.habits.find((x) => x.id === hid.dataset.hid); if (hh) openHabitSheet(hh); return; }
@@ -3258,7 +3337,7 @@ ${numbered([...REVIEW_POLICY, goal])}`);
   function openCmenu(t, x, y) {
     cmTask = t;
     const m = $("#cmenu");
-    m.innerHTML = `<div class="cmh">${t.icon ? t.icon + " " : ""}${esc(t.name)}</div>` + cmenuItems(t, DELEGATES[0]).map((it) => it === "-" ? "<hr>"
+    m.innerHTML = `<div class="cmh">${t.icon ? t.icon + " " : ""}${esc(t.name)}</div>` + aiPickHtml("menu") + cmenuItems(t, DELEGATES[0]).map((it) => it === "-" ? "<hr>"
       : `<button type="button" role="menuitem" data-m="${it.m}"${it.mute ? ' class="mute"' : ""}${it.off ? " disabled" : ""}><span class="ci">${it.ic}</span>${it.m === "ai" ? `${esc(aiName())} に進めてもらう` : it.m === "ai-update" ? `${esc(aiName())} にタスク内容を更新してもらう` : it.m === "ai-update-fresh" ? `${esc(aiName())} に新しいチャットで更新してもらう` : it.t}</button>`).join("");
     m.hidden = false;
     // 画面からはみ出さないように寄せる (幅 400px の端末でも収まる)
