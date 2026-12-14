@@ -1132,6 +1132,37 @@
   function grokPromptHref(text) {
     return GROK_PROMPT_PREFIX + encodeURIComponent(fitGrokText(text));
   }
+  // 2026-12-15 (kairos-v162): URL 2000 字の枠は encodeURIComponent した長さで数える。日本語 1 字は 9 字ぶん (%E3%81%82) なので、素の本文が 1000 字以内でも日本語だけなら 210 字ほどで切れる
+  // (12/15 の「③紗綾の矯正…」は 417 字で、末尾の「…処理し、」から先が落ちた)。固定の指示は先頭に置いて削らず、付帯 (追加の指示・メモ・先行) を残りの枠に収め、入らない分は「…（続きは Kairos）」で切る
+  const GROK_MORE = "…（続きは Kairos）";
+  const GROK_NAME_MAX = 60;
+  const grokEnc = (s) => encodeURIComponent(s).length;
+  const grokChars = (s) => Array.from(s).length;
+  function clipGrok(s, room, maxChars) {
+    let out = "", e = 0, n = 0;
+    for (const c of Array.from(s)) {
+      const l = encodeURIComponent(c).length;
+      if (e + l > room || n >= maxChars) break;
+      out += c; e += l; n++;
+    }
+    return out;
+  }
+  // fixed は削らない。parts = [{ label, text, more }] は順に足し、最初に入りきらなかった付帯を切って以降は捨てる
+  function composeGrokTask(fixed, parts) {
+    let t = sanitizeGrokText(fixed);
+    let room = GROK_URL_MAX - GROK_PROMPT_PREFIX.length - grokEnc(t);
+    let chars = GROK_TEXT_MAX - grokChars(t);
+    for (const p of parts || []) {
+      const body = sanitizeGrokText(p.text);
+      if (!body) continue;
+      const head = " " + p.label, more = p.more || GROK_MORE;
+      if (grokEnc(head + body) <= room && grokChars(head + body) <= chars) { t += head + body; room -= grokEnc(head + body); chars -= grokChars(head + body); continue; }
+      const clip = clipGrok(body, room - grokEnc(head + more), chars - grokChars(head + more)).trim();
+      if (grokChars(clip) >= 8) t += head + clip + more;
+      break;
+    }
+    return t;
+  }
   // 追加の指示 (2026-11-11): タスクのシートの「追加の指示」欄に書いた文を、🤖 の依頼文の末尾に【追加の指示】として足す。
   // 効くのは開いているシートのタスクだけ。シートを閉じる・別のタスクを開くと消える (依頼文と同じく端末には保存しない)
   const AI_EXTRA_MAX = 800;
@@ -1203,17 +1234,22 @@
         chain.map((c, i) => `${i + 1}. ${c.name}（${c.url}）`).join("、") +
         "」→ 最後に本タスク の順で進めてください。各タスクを終えるたびに操作規約どおり完了処理をし、判断が要る・人の手が要る・失敗した時点で止まって報告してください。";
     }
-    // Grok Bot は Kairos MCP 接続済みで、プロンプトリンクは 1000 字・URL 2000 字が上限。名前・メモ・ページだけ渡す
+    // Grok Bot は Kairos MCP 接続済み。プロンプトリンクは 1000 字・URL 2000 字 (エンコード後) が上限なので、固定の指示 (名前・ページ・id・読み方) を先頭に置いて削らず、メモ等は残りの枠に収める
     if (provider === "grok") {
-      const memo = sanitizeGrokText(t.rawDesc || "").slice(0, 160);
       const id = String(t.id || "").replace(/-/g, "");
+      const nm = Array.from(sanitizeGrokText(t.name));
+      const name = nm.length > GROK_NAME_MAX ? nm.slice(0, GROK_NAME_MAX).join("") + "…" : nm.join("");
+      const hasChain = mode === "run" && chain && chain.length;
       const what = mode === "update"
         ? "内容（期日・実行環境・説明・サブタスク）を見直して更新してください。"
-        : (mode === "run" && chain && chain.length)
-          ? "先行から順に進めてください。先行: " + chain.map((c) => `${c.name}（${c.url || ""}）`).join("、") + "。"
-          : "進めてください。";
+        : hasChain ? "先行から順に進めてください。" : "進めてください。";
       const d1 = (typeof window !== "undefined" && window.KAIROS_STORAGE === "d1") ? "正本はKairosのD1です。Notionは更新しないでください。" : "";
-      return withExtra(t, `「${t.name}」を${what}ページ: ${page} id: ${id}${memo ? " メモ: " + memo : ""}。Kairos MCPで本文を読み、操作規約どおり処理し、終わるときAI処理開始を空にしてください。${d1}`);
+      const fixed = "「" + name + "」を" + what + "ページ: " + page + " id: " + id + "。kairos_get で本文と前のタスクのメモを読み、操作規約どおり処理し、終わるときAI処理開始を空にしてください。" + d1;
+      return composeGrokTask(fixed, [
+        { label: "【追加の指示】", text: extraOf(t), more: "…（以下省略）" },
+        { label: "メモ: ", text: t.rawDesc || "" },
+        { label: "先行: ", text: hasChain ? chain.map((c) => c.name + (c.url ? "（" + c.url + "）" : "")).join("、") : "" },
+      ]);
     }
     const handoff = provider === "claude-code"
       ? "Kairos から渡したので AI処理開始 が立っています。まずこのセッションの URL（claude.ai/code/…）をタスクの AIセッション に書いてください。"
