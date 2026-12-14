@@ -349,3 +349,77 @@ test('🤖 の離れるリンク（シート・読み取り画面・今週の石
   }
 });
 
+
+test('Grok Bot の依頼文: 日本語の長いメモでも固定の指示は切れず、URL 2000 字に収まる (12/15 の切れの回帰)', () => {
+  const h = harness();
+  const id = '440a0ed3744645089d144f9271b186c4';
+  const page = 'https://tasks-pwa.masaki-saito.workers.dev/?page=' + id;
+  const rawDesc = 'なぜ: 12/13 に基本施術料32万円を分割ではなく一括で払った（2026-12-14 先生）。2026年分の矯正費は検査・診断3万円＋基本施術料になり、ふるさと納税の上限は「12月に32万円」前提（約2.5万円下げ）で計算し直す。\n何を: 支払日・支払方法・領収額を確かめ、「2026年分 医療費控除 台帳」と医療費控除タスクに入れ、2026年のふるさと納税の上限を一括前提で再計算する。';
+  const name = '③紗綾の矯正 一括払いの額を医療費控除台帳とふるさと納税の枠に反映する';
+  h.context.window = { KAIROS_STORAGE: 'd1' };
+  h.context.task = { id, name, url: page, rawDesc };
+  const href = h.run('aiHref(task,"run")');
+  const text = grokText(href);
+  assert.ok(href.length <= 2000, String(href.length));
+  assert.ok([...text].length <= 1000);
+  // 固定の指示は丸ごと入る (12/15 は「処理し、」で切れていた)
+  for (const s of [name, page, 'id: ' + id, 'kairos_get で本文と前のタスクのメモを読み、操作規約どおり処理し、終わるときAI処理開始を空にしてください。', 'Notionは更新しないでください。']) assert.ok(text.includes(s), s);
+  // 固定の指示が先頭で、メモは最後に「…（続きは Kairos）」で切れる
+  assert.ok(text.indexOf('kairos_get') < text.indexOf('メモ: '));
+  assert.ok(text.endsWith('…（続きは Kairos）'), text.slice(-30));
+  assert.ok(text.includes('メモ: なぜ: 12/13'));
+  // 12/15 は 363 字目 (「処理し、」) で切れた。今は固定の指示 (D1 の注記まで) が全部入り、メモの途中までが枠いっぱいに入る
+  assert.ok(text.length > 363, String(text.length));
+  assert.ok(href.length > 1900, String(href.length));
+});
+
+test('Grok Bot の依頼文: メモが短ければ全部入り、切れの印は付かない。空メモは「メモ:」自体を出さない', () => {
+  const h = harness();
+  h.context.task = { ...task, rawDesc: 'なぜ: 短い\n何を: 確認' };
+  const t1 = grokText(h.run('aiHref(task,"run")'));
+  assert.match(t1, /メモ: なぜ: 短い 何を: 確認$/);
+  assert.doesNotMatch(t1, /続きは Kairos/);
+  h.context.task = { ...task, rawDesc: '' };
+  const t2 = grokText(h.run('aiHref(task,"run")'));
+  assert.doesNotMatch(t2, /メモ:/);
+  assert.match(t2, /kairos_get で本文と前のタスクのメモを読み/);
+});
+
+test('Grok Bot の依頼文: 長いメモ・長い名前・長い追加の指示・先行が重なっても固定の指示は欠けず、サロゲートも割れない', () => {
+  const h = harness();
+  const fixedTail = 'kairos_get で本文と前のタスクのメモを読み、操作規約どおり処理し、終わるときAI処理開始を空にしてください。';
+  h.context.chain = Array.from({ length: 6 }, (_, i) => ({ name: '先行タスクその' + i + 'あいうえおかきくけこ', url: 'https://tasks-pwa.masaki-saito.workers.dev/?page=' + String(i).repeat(32) }));
+  for (const [label, rawDesc] of [['日本語', 'あ'.repeat(5000)], ['絵文字', '😀𠮷'.repeat(2000)], ['ASCII', 'x'.repeat(5000)]]) {
+    for (const mode of ['run', 'update']) {
+      h.context.task = { ...task, id: 'b'.repeat(32), name: '長い名前'.repeat(40), url: 'https://tasks-pwa.masaki-saito.workers.dev/?page=' + 'b'.repeat(32), rawDesc };
+      h.context.aiExtra = { id: h.context.task.id, text: '追加'.repeat(400) };
+      h.run('aiExtra = { id: task.id, text: "追加".repeat(400) }; $("#sheetWrap").hidden = false');
+      const href = h.run('aiHref(task,"' + mode + '",' + (mode === 'run' ? 'chain' : 'undefined') + ')');
+      const text = grokText(href);
+      const tag = label + '/' + mode;
+      assert.ok(href.length <= 2000, tag + ' ' + href.length);
+      assert.ok([...text].length <= 1000, tag);
+      assert.ok(text.includes(fixedTail), tag + ': 固定の指示が欠けた');
+      assert.ok(text.includes('id: ' + 'b'.repeat(32)), tag);
+      assert.ok(text.includes('https://tasks-pwa.masaki-saito.workers.dev/?page=' + 'b'.repeat(32)), tag);
+      assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(text), tag + ': サロゲートが割れた');
+      assert.ok(text.startsWith('「長い名前'), tag);
+      assert.ok(text.includes('…」'), tag + ': 長い名前は省略記号で切る');
+      assert.match(text, /…（(続きは Kairos|以下省略)）$/, tag);
+    }
+  }
+});
+
+test('Grok Bot の依頼文: 追加の指示はメモより先に入り、先行は run のときだけ付く', () => {
+  const h = harness();
+  h.context.task = { ...task, rawDesc: 'なぜ: 理由\n何を: 作業' };
+  h.run('aiExtra = { id: task.id, text: "急ぎで" }; $("#sheetWrap").hidden = false');
+  h.context.chain = [{ name: '先行A', url: 'https://kairos.test/?page=1' }];
+  const run = grokText(h.run('aiHref(task,"run",chain)'));
+  assert.match(run, /先行から順に進めてください。/);
+  assert.ok(run.indexOf('【追加の指示】急ぎで') < run.indexOf('メモ: '));
+  assert.ok(run.indexOf('メモ: ') < run.indexOf('先行: 先行A（https://kairos.test/?page=1）'));
+  const upd = grokText(h.run('aiHref(task,"update",chain)'));
+  assert.match(upd, /内容（期日・実行環境・説明・サブタスク）を見直して更新してください。/);
+  assert.doesNotMatch(upd, /先行: /);
+});
