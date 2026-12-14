@@ -322,3 +322,30 @@ test('Grok Bot の URL は bot-id を使い、禁止文字を除き、1000字と
   assert.doesNotMatch(text, /read_conversation|\n|\t/);
   assert.equal([...text].some((ch) => ch.charCodeAt(0) < 32), false);
 });
+
+test('ページを離れるリンク(https)は leavesPage が真。intent・claude://・受け渡し画面は偽 (離れるリンクの直後に history.back しないための判定)', () => {
+  const h = harness({ android: true });
+  h.run('aiProvider="grok"');
+  assert.equal(h.run('leavesPage(aiHref(task,"run"))'), true, 'Grok Bot のプロンプトリンク');
+  assert.equal(h.run('leavesPage("https://claude.ai/new?q=x")'), true);
+  for (const href of ['intent://claude.ai/new?q=x#Intent;scheme=https;end', 'claude://claude.ai/new?q=x', '#ai-handoff=%7B%7D', '', undefined, null]) {
+    assert.equal(h.run('leavesPage(' + JSON.stringify(href ?? null) + ')'), false, String(href));
+  }
+});
+
+test('🤖 の離れるリンク（シート・読み取り画面・今週の石）は、押した直後に history.back するクローズを使わない', () => {
+  const sheetAi = html.match(/querySelectorAll\("a\[data-ai\]"\)\.forEach\(\(a\) => a\.onclick = .*\n/)[0];
+  assert.match(sheetAi, /leavesPage\(a\.getAttribute\("href"\)\)/);
+  assert.match(sheetAi, /closeSheetForNav\(\)/);
+  const reader = html.match(/if \(ai\) ai\.onclick = \(\) => \{ const resume = sessionProvider.*\n/)[0];
+  assert.match(reader, /closeReaderForNav/);
+  const stone = html.match(/\[data-stoneai\]"\); if \(ai\) ai\.onclick = .*\n/)[0];
+  assert.match(stone, /leavesPage\(ai\.getAttribute\("href"\)\)/);
+  // ForNav 版は history.back を呼ばず、印を replaceState で外す
+  for (const name of ['closeSheetForNav', 'closeReaderForNav']) {
+    const body = html.slice(html.indexOf('function ' + name), html.indexOf('function ', html.indexOf('function ' + name) + 20));
+    assert.doesNotMatch(body, /history\.back\(/, name);
+    assert.match(body, /history\.replaceState/, name);
+  }
+});
+
