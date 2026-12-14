@@ -1086,6 +1086,9 @@
   let aiProvider = "grok";
   try { const saved = localStorage.getItem("kairos_ai_app"); if (Object.hasOwn(AI_APPS, saved)) aiProvider = saved; } catch (e) {}
   const aiName = () => AI_APPS[aiProvider];
+  // 2026-12-15: 同じタブでページ遷移する (https) リンクか。Grok Bot のプロンプトリンクがこれ。intent:// ・claude:// ・#ai-handoff= はページを離れない。
+  // 離れるリンクを押した直後に history.back() (closeSheet / closeReader) を呼ぶと、遷移が「戻る」に取り消されて Grok Bot が開かない (シートの 🤖・読み取り画面・今週の石)
+  const leavesPage = (href) => /^https?:\/\//i.test(String(href || ""));
   // Grok Bot プロンプトリンク (cursor.com)。bot-id はメインの「ジェノス」。text は 1〜1000 文字、URL 全体は 2000 文字以内
   const GROK_BOT_ID = "3ed9fde1-68e6-4739-9ab5-84438566e9c3";
   const GROK_PROMPT_PREFIX = "https://cursor.com/grok-bot/link/v1/prompt?id=" + GROK_BOT_ID + "&text=";
@@ -2580,7 +2583,13 @@ ${numbered([...REVIEW_POLICY, goal])}`);
       closeReader(); act(t, a, a === "done" ? "完了" : "明日へ", false);
     });
     const ai = bar.querySelector("a[data-ra-ai]");
-    if (ai) ai.onclick = () => { const resume = sessionProvider(t.aiSession) === "claude"; markAi(t, "run", resume); if (resume) copyPrompt(t, "run"); setTimeout(closeReader, 400); };
+    if (ai) ai.onclick = () => { const resume = sessionProvider(t.aiSession) === "claude"; const nav = leavesPage(ai.getAttribute("href")); markAi(t, "run", resume); if (resume) copyPrompt(t, "run"); setTimeout(nav ? closeReaderForNav : closeReader, 400); };
+  }
+  // ページを離れるリンク (Grok Bot) の直後は history.back() を呼ばない。遷移が取り消される。履歴の印だけ外して隠す
+  function closeReaderForNav() {
+    const r = $("#reader"); if (r.hidden) return;
+    r.hidden = true; delete r.dataset.id; rdStack.length = 0;
+    if (history.state && history.state.reader) history.replaceState({ sheet: !!history.state.sheet }, "");
   }
   function closeReader() {
     const r = $("#reader"); if (r.hidden) return;
@@ -2952,7 +2961,7 @@ ${numbered([...REVIEW_POLICY, goal])}`);
     }).catch(() => { const box = $("#descBox"); if (box && !t.rawDesc) box.innerHTML = `<div class="dtext" style="color:var(--mute)">概要を取得できませんでした</div>`; });
     // 2026-10-04: preventDefault せず、アンカーの既定動作で intent:// へ飛ばす (クリックの文脈をそのまま使うのが一番確実)。印は投げっぱなし、シートは少し遅れて閉じる
     // data-fresh (2026-10-08): 新しいチャットで始める。AIセッション は Worker が空にして、新しい Claude が書き直す。それ以外で AIセッション があれば前回の続き (resume)
-    $("#sheet").querySelectorAll("a[data-ai]").forEach((a) => a.onclick = () => { const resume = aiProvider === "claude" && sessionProvider(t.aiSession) === "claude" && !a.dataset.fresh; markAi(t, a.dataset.mode || "run", resume); if (resume) copyPrompt(t, a.dataset.mode || "run"); setTimeout(() => { closeSheet(); render(todayStr); }, 400); });
+    $("#sheet").querySelectorAll("a[data-ai]").forEach((a) => a.onclick = () => { const resume = aiProvider === "claude" && sessionProvider(t.aiSession) === "claude" && !a.dataset.fresh; const nav = leavesPage(a.getAttribute("href")); markAi(t, a.dataset.mode || "run", resume); if (resume) copyPrompt(t, a.dataset.mode || "run"); setTimeout(() => { if (nav) closeSheetForNav(); else closeSheet(); render(todayStr); }, 400); });
     // 追加の指示 (2026-11-11): 打つたびに 🤖 のリンクを作り直す。アンカーの既定動作で飛ぶので、押す前に href へ入っている必要がある
     const ex = $("#aiExtra"); if (ex) ex.oninput = () => {
       aiExtra = { id: t.id, text: ex.value.slice(0, AI_EXTRA_MAX) };
@@ -3076,6 +3085,12 @@ ${numbered([...REVIEW_POLICY, goal])}`);
     const pp = e.target.closest("#sheet [data-pjpick]"); if (pp) { e.preventDefault(); const t = tasks.find((x) => x.id === pp.dataset.pjpick); if (t) openPjPick(t); }
     const pr = e.target.closest("#sheet [data-predpick]"); if (pr) { e.preventDefault(); const t = tasks.find((x) => x.id === pr.dataset.predpick) || sheetTask; if (t) openPredPick(t); }
   });
+  // ページを離れるリンク (Grok Bot) の直後に使う。history.back() を呼ばず、履歴の印だけ外して隠す (戻ると遷移が取り消される)
+  function closeSheetForNav() {
+    if ($("#sheetWrap").hidden) return;
+    $("#sheetWrap").hidden = true; sheetStep = null; sheetFrom = null; aiExtra = { id: null, text: "" };
+    if (history.state && history.state.sheet) history.replaceState({ ...history.state, sheet: false }, "");
+  }
   function closeSheet() {
     if ($("#sheetWrap").hidden) return;
     $("#sheetWrap").hidden = true; sheetStep = null; sheetFrom = null; aiExtra = { id: null, text: "" };
@@ -3228,7 +3243,7 @@ ${numbered([...REVIEW_POLICY, goal])}`);
     $("#sheet").querySelector(".close").onclick = closeSheet;
     $("#sheet").querySelector("[data-repick]").onclick = (e) => { e.preventDefault(); closeSheet(); setTimeout(() => openPickSheet(r), 200); };
     $("#sheet").querySelector("[data-unstone]").onclick = async (e) => { e.preventDefault(); closeSheet(); try { await api(`/api/roles/${r.id}/goal`, { method: "POST", body: JSON.stringify({}) }); toast("石を外した: " + r.name); load("roles", { silent: true }); } catch (err) { toast("失敗: " + err.message); } };
-    const ai = $("#sheet").querySelector("[data-stoneai]"); if (ai) ai.onclick = () => { closeSheet(); apiFetch(`/api/tasks/${t.id}/ai?mode=run&${aiLaunchQs()}`, { method: "POST", keepalive: true }).catch(() => {}); };
+    const ai = $("#sheet").querySelector("[data-stoneai]"); if (ai) ai.onclick = () => { if (leavesPage(ai.getAttribute("href"))) closeSheetForNav(); else closeSheet(); apiFetch(`/api/tasks/${t.id}/ai?mode=run&${aiLaunchQs()}`, { method: "POST", keepalive: true }).catch(() => {}); };
   }
   $("#list").addEventListener("click", (e) => {
     if (swiping) return;

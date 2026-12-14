@@ -139,3 +139,10 @@ PR #6（e9af223）をローカルへ取得し、架空のタスクを返す読�
 - 困りごと: 名前・本文の語（Kairos・PWA など）でコードの仕事と判定されたタスクは、シートの ☁️ を外しても 🤖 がクラウドへ飛び、実行環境が空になると夜間の entryFill がクラウドを付け直していた。
 - 実行環境に選択肢「Cowork」を足した（☁️ を外した印。d1.js の optionMigrations で冪等に追加）。`classifyEntry` は最初にこれを見て cowork を返す（launches.js `cowork.env`）。
 - シートの ☁️ ボタンは実行環境ではなく実際の飛び先（`isCloudTask`）で on を見せる。外す＝クラウドを外して Cowork を置く、付ける＝Cowork を外してクラウドを付ける。行の状況タグに Cowork は出さない。↩ は従来どおり実行環境を戻す。
+
+## 2026-12-15 個別タスクの 🤖 で Grok Bot が開かない不具合（kairos-v161）
+
+Grok Bot のプロンプトリンクは https の通常遷移（同じタブでページを離れる）。一方、シート（個別タスク）の 🤖・読み取り画面の 🤖 進める・今週の石の 🤖 は、押した直後（シートは 400ms 後、今週の石は即時）に `closeSheet()` / `closeReader()` を呼び、その中の `history.back()` が cursor.com への遷移を取り消していた。AI処理開始 の印だけ立って Grok Bot が開かない。Claude の intent:// と claude:// はページを離れないので影響を受けず、まとめてボタン（素のリンクで閉じる処理なし）と一覧の行・スワイプ（`goClaude`）も無事だった。
+
+直し: `leavesPage(href)` で https リンクを見分け、その場合は `closeSheetForNav()` / `closeReaderForNav()`（`history.back()` を呼ばず、履歴の印を `replaceState` で外して隠す）を使う。
+
