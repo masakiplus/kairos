@@ -223,7 +223,15 @@ function normalizeBlock(input) {
 }
 function blockStatements(env,parent,inputs,start=0) {
  const blocks=inputs.map(normalizeBlock),stmts=[];
- const append=(pid,list,offset)=>list.forEach((b,i)=>{stmts.push(env.DB.prepare('INSERT INTO entity_children VALUES(?,?,?,?)').bind(pid,cleanId(b.id),offset+i,JSON.stringify(b)));const children=b[b.type]?.children || [];if(children.length){stmts.push(env.DB.prepare('INSERT OR REPLACE INTO entity_bodies VALUES(?,1)').bind(cleanId(b.id)));append(cleanId(b.id),children.map(normalizeBlock),0);}});
+ // start==null は末尾追記。position は各 INSERT の中で MAX+1 にする (2026-12-17)。
+ // 件数だと削除でできた欠番の途中に入り、batch の前に MAX を読むと同時追記が同じ position になる。
+ // 入れ子は新しい親の先頭からなので 0 のまま。
+ const append=(pid,list,offset)=>list.forEach((b,i)=>{
+  const id=cleanId(b.id),payload=JSON.stringify(b);
+  if(offset==null)stmts.push(env.DB.prepare('INSERT INTO entity_children(parent_id,id,position,payload) VALUES(?,?, (SELECT COALESCE(MAX(position)+1,0) FROM entity_children WHERE parent_id=?), ?)').bind(pid,id,pid,payload));
+  else stmts.push(env.DB.prepare('INSERT INTO entity_children VALUES(?,?,?,?)').bind(pid,id,offset+i,payload));
+  const children=b[b.type]?.children || [];if(children.length){stmts.push(env.DB.prepare('INSERT OR REPLACE INTO entity_bodies VALUES(?,1)').bind(id));append(id,children.map(normalizeBlock),0);}
+ });
  append(parent,blocks,start);return {blocks,stmts};
 }
 async function storePage(env,page,coll,ds,existing,extra) {
@@ -595,12 +603,15 @@ export async function d1Notion(env,path,init={}) {
   const parent=cleanId(m[1]);
   const body=await env.DB.prepare('SELECT complete FROM entity_bodies WHERE id=?').bind(parent).first();
   if(!body?.complete)throw new Error('D1 body has not been migrated');
-  const rows=await env.DB.prepare('SELECT payload FROM entity_children WHERE parent_id=? ORDER BY position,id').bind(parent).all();
-  if(method==='GET'){const assets=await env.DB.prepare('SELECT id FROM entity_assets WHERE complete=1').all();const saved=new Set((assets.results || []).map(a=>a.id));return paged((rows.results || []).map(r=>{const b=JSON.parse(r.payload);if(saved.has(cleanId(b.id))) {const v=b[b.type],href=(env.KAIROS_ORIGIN || '')+'/api/storage/files/'+cleanId(b.id);if(v.file)v.file.url=href;else v.external={url:href};}return b;}),args);}
+  if(method==='GET'){const rows=await env.DB.prepare('SELECT payload FROM entity_children WHERE parent_id=? ORDER BY position,id').bind(parent).all();const assets=await env.DB.prepare('SELECT id FROM entity_assets WHERE complete=1').all();const saved=new Set((assets.results || []).map(a=>a.id));return paged((rows.results || []).map(r=>{const b=JSON.parse(r.payload);if(saved.has(cleanId(b.id))) {const v=b[b.type],href=(env.KAIROS_ORIGIN || '')+'/api/storage/files/'+cleanId(b.id);if(v.file)v.file.url=href;else v.external={url:href};}return b;}),args);}
   if(method==='PATCH') {
-   let offset=(rows.results || []).length;const pre=[];const afterId=args.after?cleanId(args.after):null;if(afterId){const ar=await env.DB.prepare('SELECT position FROM entity_children WHERE parent_id=? AND id=?').bind(parent,afterId).first();if(!ar)throw new Error('after block not found');offset=ar.position+1;pre.push(env.DB.prepare('UPDATE entity_children SET position=position+? WHERE parent_id=? AND position>?').bind((args.children||[]).length,parent,ar.position));}const {blocks,stmts}=blockStatements(env,parent,args.children || [],offset);stmts.unshift(...pre);
+   const kids=args.children || [];const pre=[];let start=null;const afterId=args.after?cleanId(args.after):null;
+   if(afterId){const ar=await env.DB.prepare('SELECT position FROM entity_children WHERE parent_id=? AND id=?').bind(parent,afterId).first();if(!ar)throw new Error('after block not found');start=ar.position+1;pre.push(env.DB.prepare('UPDATE entity_children SET position=position+? WHERE parent_id=? AND position>?').bind(kids.length,parent,ar.position));}
+   const {blocks,stmts}=blockStatements(env,parent,kids,start);
    const now=new Date().toISOString();
-   stmts.push(env.DB.prepare("UPDATE entities SET payload=json_set(payload,'$.last_edited_time',?),revision=revision+1 WHERE id=?").bind(now,parent),bodyEditStatement(env,parent,now));
+   // ページ行の更新を batch の先頭にする。これで書き込みロックを取ってから position を決めるので、同時の末尾追記は重ならない。after の挿入位置はこれまで通り指定ブロックの直後。
+   stmts.unshift(env.DB.prepare("UPDATE entities SET payload=json_set(payload,'$.last_edited_time',?),revision=revision+1 WHERE id=?").bind(now,parent),...pre);
+   stmts.push(bodyEditStatement(env,parent,now));
    await env.DB.batch(stmts);
    invalidate(env);
    return {results:blocks};
