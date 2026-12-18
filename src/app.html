@@ -480,9 +480,8 @@
   .scard h3{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--fg)} .scard h3 small{font-weight:400;color:var(--mute);margin-left:4px}
   .scard svg{display:block;width:100%;height:auto;overflow:visible}
   .scard .sl{font-size:11px;fill:var(--mute)} .scard .sv{font-size:12px;font-weight:600;fill:var(--fg)} .scard .sm{font-size:10px;fill:var(--mute2);font-weight:400}
-  .scard .sb{fill:var(--acc)} .scard .sb.none{fill:var(--mute2)} .scard .sb.soft{fill:var(--accbg);stroke:var(--acc);stroke-width:1}
+  .scard .sb{fill:var(--acc)} .scard .sb.none{fill:var(--mute2)}
   .scard .sp{stroke:var(--over);stroke-width:2;stroke-dasharray:4 3} .scard .sx{stroke:var(--sep);stroke-width:1}
-  .scard .sc{fill:none;stroke:var(--today);stroke-width:2} .scard .sd{fill:var(--today)}
   .schart-empty{font-size:12.5px;color:var(--mute);line-height:1.5}
   .sec h2 .cnt{font-weight:400;text-transform:none;letter-spacing:0;margin-left:4px}
   .srow{background:var(--card);border-radius:12px;padding:10px 12px;box-shadow:var(--shadow);cursor:pointer}
@@ -1962,7 +1961,7 @@
       </div>`).join("") +
       '<div class="hint">編集は選んだAIで。ここで動かせるのは「今週の石」の置き換えだけ</div>';
   }
-  // 🛒 買い物 (2026-11-02): 種類=購入 の未完了を「買ったつもり」と「その他の購入」に分け、グラフ 3 種を上に置く。
+  // 🛒 買い物 (2026-11-02、貯金は 2026-12-18 退役): 種類=購入 の未完了を 1 つの一覧にし、グラフはセール窓と引落し月。
   // 集計は Worker (/api/shopping, src/shopping.js)。ここは描くだけ。行をタップするといつものシート
   const yen = (n) => "¥" + Math.round(n || 0).toLocaleString("ja-JP");
   const yenK = (n) => (Math.abs(n) >= 10000 ? (Math.round(n / 1000) / 10).toLocaleString("ja-JP") + "万" : Math.round(n || 0).toLocaleString("ja-JP"));
@@ -1994,19 +1993,6 @@
         <text x="${cx}" y="${base + 28}" class="sm" text-anchor="middle">${d.left != null ? `残り ${yenK(d.left)}` : "枠不明"}</text>`;
     }).join("");
     return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="引落し月ごとの予定額と裁量枠"><line x1="0" x2="${W}" y1="${base}" y2="${base}" class="sx"/>${cols}</svg>`;
-  }
-  function shopSavingsChart(ss) {
-    if (!ss.length) return '<div class="schart-empty">まだありません。「買ったつもり」のタスクを 見送り で閉じると、その金額がここに貯まります</div>';
-    const W = 360, H = 130, top = 18, base = H - 22, n = ss.length, slot = W / n, bw = Math.min(30, slot * 0.5);
-    const max = Math.max(1, ...ss.map((s) => s.cum));
-    const y = (v) => base - (base - top) * v / max;
-    const pts = ss.map((s, i) => `${slot * i + slot / 2},${y(s.cum)}`).join(" ");
-    const cols = ss.map((s, i) => {
-      const cx = slot * i + slot / 2, h = base - y(s.amount);
-      return `<rect x="${cx - bw / 2}" y="${base - h}" width="${bw}" height="${h}" rx="2" class="sb soft"/><text x="${cx}" y="${base + 14}" class="sl" text-anchor="middle">${sym(s.month)}</text>`;
-    }).join("");
-    const last = ss[ss.length - 1];
-    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="買ったつもり貯金の推移"><line x1="0" x2="${W}" y1="${base}" y2="${base}" class="sx"/>${cols}<polyline points="${pts}" class="sc"/>${ss.map((s, i) => `<circle cx="${slot * i + slot / 2}" cy="${y(s.cum)}" r="3" class="sd"/>`).join("")}<text x="${W - 2}" y="${Math.max(12, y(last.cum) - 6)}" class="sv" text-anchor="end">累計 ${yen(last.cum)}</text></svg>`;
   }
   function shopRowHtml(t) {
     const need = t.need ? `<span class="sneed n${esc(t.need.slice(0, 1))}">${esc(t.need)}</span>` : `<span class="sneed n0">必要度 未設定</span>`;
@@ -2145,17 +2131,14 @@
     const list = $("#list");
     if (!shopData) { list.innerHTML = '<div class="empty">読み込み中…</div>'; return; }
     const d = shopData, T = d.totals;
-    const temp = d.items.filter((x) => x.tempBuy), other = d.items.filter((x) => !x.tempBuy);
-    const sig = JSON.stringify([today, d.items.map((x) => [x.id, x.name, x.amount, x.need, x.owner, x.start, x.window && x.window.id, x.cooling]), d.windows, d.debit, d.savings]);
+    const sig = JSON.stringify([today, d.items.map((x) => [x.id, x.name, x.amount, x.need, x.owner, x.start, x.window && x.window.id, x.cooling]), d.windows, d.debit]);
     if (sig === lastSig && list.children.length) return;
     lastSig = sig;
-    const sec = (title, arr, sum) => `<section class="sec"><h2>${title} <span class="cnt">${arr.length} 件 · ${yen(sum)}</span></h2>${arr.length ? arr.map(shopRowHtml).join("") : '<div class="hint">なし</div>'}</section>`;
     const poolNote = d.poolsOk ? "線＝購入月の裁量枠（discretionary_pool）。残り＝枠 − 予定額" : "裁量枠を読めませんでした（裁量日割りパラメータの本文）";
-    list.innerHTML = `<div class="rsum"><span>未完了 ${T.count} 件 · 予定 ${yen(T.amount)}${T.unpriced ? ` · 金額未記入 ${T.unpriced} 件` : ""}</span><b>買ったつもり貯金 ${yen(T.savedAmount)}</b></div>
+    list.innerHTML = `<div class="rsum"><span>未完了 ${T.count} 件 · 予定 ${yen(T.amount)}${T.unpriced ? ` · 金額未記入 ${T.unpriced} 件` : ""}</span></div>
       <div class="scol"><div class="scard"><h3>セール窓ごとの予定額</h3>${shopWindowsChart(d.windows)}</div>
-      <div class="scard"><h3>引落し月ごとの予定額 <small>購入月の翌月27日</small></h3>${shopDebitChart(d.debit)}<div class="hint">${poolNote}</div></div>
-      <div class="scard"><h3>買ったつもり貯金 <small>見送りで閉じた金額・月別と累計</small></h3>${shopSavingsChart(d.savings)}</div></div>
-      <div class="smain">${sec("買ったつもり", temp, T.tempAmount)}${sec("その他の購入", other, T.otherAmount)}
+      <div class="scard"><h3>引落し月ごとの予定額 <small>購入月の翌月27日</small></h3>${shopDebitChart(d.debit)}<div class="hint">${poolNote}</div></div></div>
+      <div class="smain"><section class="sec"><h2>購入 <span class="cnt">${d.items.length} 件 · ${yen(T.amount)}</span></h2>${d.items.length ? d.items.map(shopRowHtml).join("") : '<div class="hint">なし</div>'}</section>
       <div class="hint">並びはセール窓の開始日順（窓なしは末尾）。必要度Cは起票から30日は冷却中。値の変更はシートの🤖から</div></div>`;
   }
   // 🗂 見直し (Phase C-9): 1 問ずつ。答えは Worker が Notion に書く。「今は決めない」は端末内で飛ばす (Decisions は 提示済み にする)
