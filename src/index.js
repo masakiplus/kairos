@@ -36,7 +36,7 @@
  *   POST /api/tasks/:id/start?date=YYYY-MM-DD   開始日を指定日に (期日がそれより前なら期日も同じ日へ)
  *   POST /api/tasks/:id/evening  今夜に送る (開始日=今日 18:00 の日時。一覧の「今夜」節に移る)
  *   POST /api/tasks/:id/daytime  今夜を解除して今日に戻す (開始日=今日、日付のみ)
- *   GET  /api/shopping           🛒 買い物画面 (2026-11-02)。購入タスク・セール窓・引落し月・買ったつもり貯金 (src/shopping.js)
+ *   GET  /api/shopping           🛒 買い物画面 (2026-11-02、貯金は 2026-12-18 退役)。種類=購入の未完了・セール窓・引落し月 (src/shopping.js)
  *   GET  /health                 認証なし。Worker が生きているかだけ返す
  *   /mcp /authorize /oauth/* /.well-known/oauth-*  MCP コネクタ (OAuth)。claude.ai などから使う。自前の署名トークンで守る。docs/mcp.md
  *
@@ -48,7 +48,7 @@ import { ENTRY_RULES, USAGE_LOG_TASK_ID, classifyEntry, launchEntry, cloudRepo, 
 import { d1Notion, d1Task, storageRoute, d1Environment, revDB, cachedJson } from "./d1.js";
 import { knowledgeRoute } from "./knowledge.js"; // 知識文書 (PRJ・archive・ref) のパス解決・早送りの門 (2026-10-29)
 import { isMcpPath, mcpRoute } from "./mcp.js";
-import { SALE_WINDOWS_DS, CF_PARAM_PAGE_ID, TEMP_BUY_LABEL, shopFields, windowFromPage, parsePools, shoppingModel } from "./shopping.js"; // 🛒 買い物画面 (2026-11-02)
+import { SALE_WINDOWS_DS, CF_PARAM_PAGE_ID, shopFields, windowFromPage, parsePools, shoppingModel } from "./shopping.js"; // 🛒 買い物画面 (2026-11-02)
 import APP_HTML from "./app.html";
 import SW_JS from "./sw.txt";
 import MANIFEST from "./manifest.webmanifest";
@@ -1196,7 +1196,7 @@ async function listTasks(env, view) {
   return uniq;
 }
 
-// 🛒 買い物画面 (2026-11-02): 種類=購入 (と ラベル=買ったつもり) のタスクを完了済みも含めて引き、セール窓マスターと裁量枠を合わせて返す。
+// 🛒 買い物画面 (2026-11-02、貯金は 2026-12-18 退役): 種類=購入 の未完了だけを引き、セール窓マスターと裁量枠を合わせて返す。
 // 集計の規則は src/shopping.js。セール窓マスターや裁量枠が読めなくても、一覧だけは返す
 async function queryAllPages(env, ds, body) {
   const out = []; let cursor, n = 0;
@@ -1209,7 +1209,7 @@ async function queryAllPages(env, ds, body) {
 }
 async function shopping(env) {
   const today = todayJst();
-  const filter = { or: [{ property: "種類", select: { equals: "購入" } }, { property: "ラベル", multi_select: { contains: TEMP_BUY_LABEL } }] };
+  const filter = { and: [NOT_DONE, { property: "種類", select: { equals: "購入" } }] };
   const [pages, windowPages, paramText] = await Promise.all([
     queryAllPages(env, env.TASKS_DATA_SOURCE_ID, { filter }),
     queryAllPages(env, SALE_WINDOWS_DS, {}).catch(() => []),

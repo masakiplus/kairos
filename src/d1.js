@@ -54,8 +54,7 @@ export const optionMigrations = [
  {collection:'tasks',property:'実行環境',option:{id:'kairos-cloud',name:'クラウド',color:'blue',description:null}},
  // ☁️ を外した印 (2026-12-09): コードの語があってもクラウドに飛ばさず、夜間の entryFill もクラウドを付け直さない (launches.js の cowork.env)
  {collection:'tasks',property:'実行環境',option:{id:'kairos-cowork',name:'Cowork',color:'gray',description:null}},
- // 🛒 買い物画面 (2026-11-02): 買ったつもりリストの印
- {collection:'tasks',property:'ラベル',option:{id:'kairos-katta',name:'買ったつもり',color:'pink',description:null}},
+ // 買ったつもり (2026-12-18 退役): 新しい選択肢は足さない。既に入っている選択肢とタスクの値は消さない (買い物では見ない)。
  // 🖥 Mac待ち (2026-11-17): AI の手番のまま Mac・ブラウザのつながるセッションを待つステータス。人対応 とは別 (index.js MAC_WAIT)
  {collection:'tasks',property:'ステータス',type:'status',option:{id:'kairos-macwait',name:'Mac待ち',color:'purple',description:null}},
  // コストコ多摩境倉庫店 (2026-11-23): 購入履歴の 店舗 は単一選択 (select)
@@ -87,7 +86,7 @@ export async function ensureSchemaProperties(env) {
 // 既にあれば SELECT 1 本で抜ける (書き込みは rev を進めるので毎回は流さない)。窓の日付は確度=予想のものを人か AI が後で直す。
 // 定数は src/shopping.js から再公開する (d1.js は他のモジュールに読み込み時の依存を持たない。テストは import を外して連結するため)
 // (文字列を直に export しない: テストは全ソースを 1 本の Worker に連結し、Workers は文字列の export を受け付けないため 1 つの object にまとめる)
-export const SHOP_CONST={SALE_WINDOWS_DS:'5a1ec0de00004b1d8000000000000001',TEMP_BUY_LABEL:'買ったつもり',NEED_OPTIONS:['A 必需・期限あり','B 急がない必要品','C 欲しいだけ']}; // セール窓マスターの ID は Notion 由来ではなく Kairos で作ったので固定値
+export const SHOP_CONST={SALE_WINDOWS_DS:'5a1ec0de00004b1d8000000000000001',NEED_OPTIONS:['A 必需・期限あり','B 急がない必要品','C 欲しいだけ']}; // セール窓マスターの ID は Notion 由来ではなく Kairos で作ったので固定値
 const {SALE_WINDOWS_DS,NEED_OPTIONS}=SHOP_CONST;
 const hy=id=>id.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,'$1-$2-$3-$4-$5');
 export const shoppingProperties = {
