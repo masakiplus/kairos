@@ -7,7 +7,7 @@ const html = readFileSync(new URL('../src/app.html', import.meta.url), 'utf8');
 const part = (from, to) => html.slice(html.indexOf(from), html.indexOf(to));
 const helpers = part('  // ---- AI app routing (', '  // ---- end AI app routing ----');
 const ui = part('  // ---- AI handoff UI ----', '  // ---- end AI handoff UI ----');
-const go = part('  function goClaude(', '  // ---- AI handoff UI ----');
+const go = part('  function whiffBlock(', '  // ---- AI handoff UI ----');
 const aiHref = html.match(/  function aiHref\(.*\n/)[0];
 const task = { id:'a'.repeat(32), name:'日本語 <タスク> & "題名"', url:'https://www.notion.so/test' };
 function harness({ saved, android = false, mac = false, clipboard = async () => {} } = {}) {
@@ -23,7 +23,7 @@ function harness({ saved, android = false, mac = false, clipboard = async () => 
     localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},
     $:node, document:{addEventListener:(...args)=>listeners.push(args)},
     navigator:{clipboard:{writeText:clipboard}}, location:{href:'unchanged'},
-    markAi:(...args)=>calls.push(['mark', ...args]), copyPrompt:()=>calls.push(['copy']),
+    markAi:(...args)=>calls.push(['mark', ...args]), copyPrompt:()=>calls.push(['copy']), toast:(msg)=>calls.push(['toast', msg]),
     render:()=>calls.push(['render']), openSheet:()=>calls.push(['sheet']), closeSheet:()=>calls.push(['close']),
     todayStr:'2026-10-17', lastSig:'old', sheetTask:task, task,
   };
@@ -337,7 +337,7 @@ test('🤖 の離れるリンク（シート・読み取り画面・今週の石
   const sheetAi = html.match(/querySelectorAll\("a\[data-ai\]"\)\.forEach\(\(a\) => a\.onclick = .*\n/)[0];
   assert.match(sheetAi, /leavesPage\(a\.getAttribute\("href"\)\)/);
   assert.match(sheetAi, /closeSheetForNav\(\)/);
-  const reader = html.match(/if \(ai\) ai\.onclick = \(\) => \{ const resume = sessionProvider.*\n/)[0];
+  const reader = html.match(/if \(ai\) ai\.onclick = \(ev\) => \{ const resume = sessionProvider.*\n/)[0];
   assert.match(reader, /closeReaderForNav/);
   const stone = html.match(/\[data-stoneai\]"\); if \(ai\) ai\.onclick = .*\n/)[0];
   assert.match(stone, /leavesPage\(ai\.getAttribute\("href"\)\)/);

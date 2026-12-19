@@ -1331,9 +1331,16 @@
     toast("前回のセッションを開きます。文面をコピーしたので貼って送ってください");
   }
   // fresh=true (2026-11-05): 前回のセッションがあっても新しいチャットで始める (シートの data-fresh と同じ)。AIセッション は Worker が空にする
+  function whiffBlock(t, resume) {
+    if (!t) return null;
+    if (t.userTurn && t.whiffMessage) return t.whiffMessage;
+    if (!resume && t.touchedToday) return t.whiffMessage || "今日は別のセッションが着手済み";
+    return null;
+  }
   function goClaude(t, href, mode = "run", fresh = false) {
     if (href.startsWith("#ai-handoff=")) { openAiHandoff(href); return; }
     const resume = !fresh && aiProvider === "claude" && sessionProvider(t.aiSession) === "claude";
+    const blocked = whiffBlock(t, resume); if (blocked) { toast(blocked); return; }
     markAi(t, mode, resume);
     if (resume) copyPrompt(t, mode);
     else copyCloudLink(href);
@@ -2602,7 +2609,7 @@ ${numbered([...REVIEW_POLICY, goal])}`);
       closeReader(); act(t, a, a === "done" ? "完了" : "明日へ", false);
     });
     const ai = bar.querySelector("a[data-ra-ai]");
-    if (ai) ai.onclick = () => { const resume = sessionProvider(t.aiSession) === "claude"; const nav = leavesPage(ai.getAttribute("href")); markAi(t, "run", resume); if (resume) copyPrompt(t, "run"); setTimeout(nav ? closeReaderForNav : closeReader, 400); };
+    if (ai) ai.onclick = (ev) => { const resume = sessionProvider(t.aiSession) === "claude"; const blocked = whiffBlock(t, resume); if (blocked) { ev.preventDefault(); toast(blocked); return; } const nav = leavesPage(ai.getAttribute("href")); markAi(t, "run", resume); if (resume) copyPrompt(t, "run"); setTimeout(nav ? closeReaderForNav : closeReader, 400); };
   }
   // ページを離れるリンク (Grok Bot) の直後は history.back() を呼ばない。遷移が取り消される。履歴の印だけ外して隠す
   function closeReaderForNav() {
@@ -2980,7 +2987,7 @@ ${numbered([...REVIEW_POLICY, goal])}`);
     }).catch(() => { const box = $("#descBox"); if (box && !t.rawDesc) box.innerHTML = `<div class="dtext" style="color:var(--mute)">概要を取得できませんでした</div>`; });
     // 2026-10-04: preventDefault せず、アンカーの既定動作で intent:// へ飛ばす (クリックの文脈をそのまま使うのが一番確実)。印は投げっぱなし、シートは少し遅れて閉じる
     // data-fresh (2026-10-08): 新しいチャットで始める。AIセッション は Worker が空にして、新しい Claude が書き直す。それ以外で AIセッション があれば前回の続き (resume)
-    $("#sheet").querySelectorAll("a[data-ai]").forEach((a) => a.onclick = () => { const resume = aiProvider === "claude" && sessionProvider(t.aiSession) === "claude" && !a.dataset.fresh; const nav = leavesPage(a.getAttribute("href")); markAi(t, a.dataset.mode || "run", resume); if (resume) copyPrompt(t, a.dataset.mode || "run"); setTimeout(() => { if (nav) closeSheetForNav(); else closeSheet(); render(todayStr); }, 400); });
+    $("#sheet").querySelectorAll("a[data-ai]").forEach((a) => a.onclick = (ev) => { const resume = aiProvider === "claude" && sessionProvider(t.aiSession) === "claude" && !a.dataset.fresh; const blocked = whiffBlock(t, resume); if (blocked) { ev.preventDefault(); toast(blocked); return; } const nav = leavesPage(a.getAttribute("href")); markAi(t, a.dataset.mode || "run", resume); if (resume) copyPrompt(t, a.dataset.mode || "run"); setTimeout(() => { if (nav) closeSheetForNav(); else closeSheet(); render(todayStr); }, 400); });
     // 追加の指示 (2026-11-11): 打つたびに 🤖 のリンクを作り直す。アンカーの既定動作で飛ぶので、押す前に href へ入っている必要がある
     const ex = $("#aiExtra"); if (ex) ex.oninput = () => {
       aiExtra = { id: t.id, text: ex.value.slice(0, AI_EXTRA_MAX) };
@@ -3262,7 +3269,7 @@ ${numbered([...REVIEW_POLICY, goal])}`);
     $("#sheet").querySelector(".close").onclick = closeSheet;
     $("#sheet").querySelector("[data-repick]").onclick = (e) => { e.preventDefault(); closeSheet(); setTimeout(() => openPickSheet(r), 200); };
     $("#sheet").querySelector("[data-unstone]").onclick = async (e) => { e.preventDefault(); closeSheet(); try { await api(`/api/roles/${r.id}/goal`, { method: "POST", body: JSON.stringify({}) }); toast("石を外した: " + r.name); load("roles", { silent: true }); } catch (err) { toast("失敗: " + err.message); } };
-    const ai = $("#sheet").querySelector("[data-stoneai]"); if (ai) ai.onclick = () => { if (leavesPage(ai.getAttribute("href"))) closeSheetForNav(); else closeSheet(); apiFetch(`/api/tasks/${t.id}/ai?mode=run&${aiLaunchQs()}`, { method: "POST", keepalive: true }).catch(() => {}); };
+    const ai = $("#sheet").querySelector("[data-stoneai]"); if (ai) ai.onclick = (ev) => { const blocked = whiffBlock(t, false); if (blocked) { ev.preventDefault(); toast(blocked); return; } if (leavesPage(ai.getAttribute("href"))) closeSheetForNav(); else closeSheet(); apiFetch(`/api/tasks/${t.id}/ai?mode=run&${aiLaunchQs()}`, { method: "POST", keepalive: true }).catch(() => {}); };
   }
   $("#list").addEventListener("click", (e) => {
     if (swiping) return;

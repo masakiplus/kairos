@@ -55,6 +55,8 @@ function fakeWorker() {
     if (m && method === 'PATCH') return res({ id: m[1], properties: { 名前: { type: 'title', title: [{ plain_text: '検証' }] } } });
     if (/^\/api\/data\/blocks\/[0-9a-f]{32}\/children$/.test(p)) return res({ results: [] });
     if (/^\/api\/tasks\/[0-9a-f]{32}\/(done|skip|reopen|human|ai-clear)$/.test(p)) return res({ task: { id: p.split('/')[3], status: '完了', done: true } });
+    if (/^\/api\/tasks\/[0-9a-f]{32}\/whiff$/.test(p)) return res({ ok: true });
+    if (p === '/api/tasks') return res({ view: 'today', tasks: [] });
     return res({ error: 'not found' }, 404);
   };
   return { call, calls };
@@ -388,7 +390,8 @@ test('kairos_begin: AIセッション を書き、タスク・本文・親子を
   fw.calls.length = 0;
   const out = await tool(send, t, 'kairos_begin', { id: hex('1'), session: 'https://claude.ai/chat/abc-123' });
   assert.equal(out.isError, false, out.text);
-  assert.deepEqual(fw.calls[0], { method: 'PATCH', path: `/api/data/pages/${hex('1')}`, body: { properties: { AIセッション: { url: 'https://claude.ai/chat/abc-123' } } } });
+  assert.deepEqual(fw.calls[0], { method: 'GET', path: `/api/tasks/${hex('1')}/whiff`, body: undefined });
+  assert.deepEqual(fw.calls[1], { method: 'PATCH', path: `/api/data/pages/${hex('1')}`, body: { properties: { AIセッション: { url: 'https://claude.ai/chat/abc-123' } } } });
   assert.ok(!fw.calls.some((c) => c.path === '/api/storage/agent'), '規約は取りに行かない');
   const data = JSON.parse(out.text);
   assert.equal(data.sessionSaved, true);
