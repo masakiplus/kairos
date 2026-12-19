@@ -17,6 +17,11 @@ binding = "DB"
 database_name = "kairos"
 database_id = "95888659-eb22-4937-9875-b139a096c5d9"
 
+# OwnTracks の日次ロールアップ (days/*.jsonl) と既知地点キャッシュ。kairos_latest_location が読むだけ
+[[r2_buckets]]
+binding = "LOCATION_RAW"
+bucket_name = "location-raw"
+
 [observability]
 enabled = true
 
