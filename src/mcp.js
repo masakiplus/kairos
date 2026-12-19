@@ -757,6 +757,18 @@ const TOOLS = [
       return { ok: true, action: a.action, ...res, ...(closing ? { next: CLOSE_NEXT } : {}) };
     },
   },
+  {
+    name: "kairos_latest_location",
+    title: "最新の GPS 位置",
+    description: "OwnTracks の最新 GPS 座標・取得時刻（JST）・経過分数・鮮度・精度・既知地点照合・居場所区分・直近の移動ログを返す（現在地が必要なときに使う）",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: READ,
+    run: async (_a, ctx) => {
+      // 動的 import: 既存テストの連結方式 (mcp.js の import 行を残す) に影響させない
+      const { latestLocation } = await import("./location.js");
+      return latestLocation(ctx.env);
+    },
+  },
 ];
 
 const TOOL_LIST = TOOLS.map(({ name, title, description, inputSchema, annotations }) => ({ name, title, description, inputSchema, annotations }));
@@ -764,7 +776,7 @@ const TOOL_LIST = TOOLS.map(({ name, title, description, inputSchema, annotation
 async function callTool(name, args, deps) {
   const tool = TOOLS.find((t) => t.name === name);
   if (!tool) return null;
-  const ctx = { call: deps.call };
+  const ctx = { call: deps.call, env: deps.env };
   try {
     let text = JSON.stringify(await tool.run(args && typeof args === "object" ? args : {}, ctx), null, 1);
     if (text.length > MAX_TEXT) text = text.slice(0, MAX_TEXT) + `\n…（${text.length - MAX_TEXT} 文字省略。columns や limit、where で絞ってください）`;
@@ -815,10 +827,10 @@ async function mcpEndpoint(req, env, url, deps) {
   try { msg = JSON.parse(text); } catch { return jsonRes({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400, CORS); }
   if (Array.isArray(msg)) {
     if (!msg.length || msg.length > 20) return jsonRes({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid batch" } }, 400, CORS);
-    const out = (await Promise.all(msg.map((m) => rpc(m, deps)))).filter(Boolean);
+    const out = (await Promise.all(msg.map((m) => rpc(m, { ...deps, env })))).filter(Boolean);
     return out.length ? jsonRes(out, 200, CORS) : new Response(null, { status: 202, headers: CORS });
   }
-  const out = await rpc(msg, deps);
+  const out = await rpc(msg, { ...deps, env });
   return out ? jsonRes(out, 200, CORS) : new Response(null, { status: 202, headers: CORS });
 }
 
