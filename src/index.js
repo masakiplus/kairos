@@ -48,6 +48,7 @@ import { ENTRY_RULES, USAGE_LOG_TASK_ID, classifyEntry, launchEntry, cloudRepo, 
 import { d1Notion, d1Task, storageRoute, d1Environment, revDB, cachedJson } from "./d1.js";
 import { knowledgeRoute } from "./knowledge.js"; // 知識文書 (PRJ・archive・ref) のパス解決・早送りの門 (2026-10-29)
 import { isMcpPath, mcpRoute } from "./mcp.js";
+import { attachWhiff, guardLaunch, filterAiCandidates } from "./whiff.js";
 import { SALE_WINDOWS_DS, CF_PARAM_PAGE_ID, shopFields, windowFromPage, parsePools, shoppingModel } from "./shopping.js"; // 🛒 買い物画面 (2026-11-02)
 import APP_HTML from "./app.html";
 import SW_JS from "./sw.txt";
@@ -1193,6 +1194,8 @@ async function listTasks(env, view) {
     const names = await projectNames(env).catch(() => new Map());
     for (const t of uniq) t.project = t.projectIds.map((id) => names.get(id)).filter(Boolean).join(" / ") || null;
   }
+  // 空振り防止の印 (2026-12-19)。画面の件数・並びは変えず、AI 候補だけ ?ai=1 で外す
+  if (typeof attachWhiff === "function") try { await attachWhiff(env, uniq, today); } catch (e) { /* 印は補助。一覧本体は返す */ }
   return uniq;
 }
 
@@ -1675,7 +1678,13 @@ const kairosWorker = {
           await Promise.all(names.map(async (n) => { out[n] = await payload(n); }));
           return json({ views: out });
         }
-        return json(await payload(url.searchParams.get("view") ?? "today"));
+        const view = url.searchParams.get("view") ?? "today";
+        const data = await payload(view);
+        // ?ai=1: まとめて・自動進行・静かな時間の候補。同日着手と本人の手番を外す (2026-12-19)
+        if (url.searchParams.get("ai") === "1" && typeof filterAiCandidates === "function") {
+          return json({ ...data, tasks: filterAiCandidates(data.tasks), ai: true });
+        }
+        return json(data);
       }
       if (path === "/api/search" && req.method === "GET") {
         const q = (url.searchParams.get("q") ?? "").trim().slice(0, 100);
@@ -1767,6 +1776,15 @@ const kairosWorker = {
       if (mc && req.method === "GET") return json(await resolveChain(env, mc[1]));
       const md = path.match(/^\/api\/tasks\/([0-9a-f-]{32,36})\/detail$/);
       if (md && req.method === "GET") return json(await taskDetail(env, md[1]));
+      // 🤖 起動前の空振り判定 (2026-12-19)。kairos_begin と画面が同じ結果を見る
+      const mwf = path.match(/^\/api\/tasks\/([0-9a-f-]{32,36})\/whiff$/);
+      if (mwf && req.method === "GET") {
+        const cur = await getTask(env, mwf[1]);
+        if (typeof attachWhiff === "function") try { await attachWhiff(env, [cur], todayJst()); } catch (e) { /* 印は補助 */ }
+        const resume = url.searchParams.get("resume") === "1";
+        const gate = typeof guardLaunch === "function" ? await guardLaunch(env, cur, { resume }) : { ok: true };
+        return json({ ok: gate.ok !== false, error: gate.error || null, touchedToday: !!cur.touchedToday, userTurn: !!cur.userTurn, aiSkip: !!cur.aiSkip, message: cur.whiffMessage || gate.error || null, reason: gate.reason || null });
+      }
       // ⏭ 先行タスクを置き換える (2026-10-07, 依存の洗い出し A): body {ids:[...]} を 先行タスク にそのまま入れる (空で全部外す)。自分自身と循環は弾く
       const mpr = path.match(/^\/api\/tasks\/([0-9a-f-]{32,36})\/preds$/);
       if (mpr && req.method === "POST") {
@@ -1818,6 +1836,11 @@ const kairosWorker = {
           const cur = await getTask(env, id);
           // resume=1 (2026-10-06): 「前回の Claude セッションを開く」。同じチャットの続きなので AIセッション は残し、種別も前回のまま。印だけ立て直す
           const resume = url.searchParams.get("resume") === "1";
+          // 空振り防止 (2026-12-19): 同日の重ね開きと、本人の手番のままの再起動では AI処理開始 を立てない
+          if (typeof guardLaunch === "function") {
+            const gate = await guardLaunch(env, cur, { resume });
+            if (!gate.ok) return json({ error: gate.error, userTurn: !!gate.userTurn, touchedToday: !!gate.touchedToday, reason: gate.reason }, gate.status || 409);
+          }
           // AI処理種別 (2026-10-03)。resume でも mode= が来ていればそれに従う (2026-10-08: 前回のセッションで「更新」を頼むとき)
           const mq = url.searchParams.get("mode");
           const mode = mq === "update" ? "更新" : mq === "run" ? "実行" : (resume ? (cur.aiMode || "実行") : "実行");

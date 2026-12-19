@@ -3,6 +3,7 @@
 import { nget, completeRelations } from './lab.js';
 import { knowledgeCaptureAllowed, knowledgeAfterCapturePage, knowledgeRefreshRoute } from './knowledge.js';
 import { nestedRoute, extraAssetAllowed } from './nested.js';
+import { recordHumanSnap } from './whiff.js';
 export const collectionVars = {tasks:'TASKS_DATA_SOURCE_ID',projects:'PROJECTS_DATA_SOURCE_ID',roles:'ROLES_DATA_SOURCE_ID',decisions:'DECISIONS_DATA_SOURCE_ID',habits:'HABITS_DATA_SOURCE_ID',habit_log:'HABIT_LOG_DATA_SOURCE_ID'};
 export const cleanId = x => String(x || '').replace(/-/g,'').toLowerCase();
 // 6つの中核コレクション以外(Sessions・Daily など)を登録できる。名前は小文字英数字と _ だけ(予約語は不可)。
@@ -45,6 +46,7 @@ const schema = [
  `CREATE TABLE IF NOT EXISTS entity_asset_chunks(id TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(id,part))`,
  `CREATE TABLE IF NOT EXISTS storage_control(key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
  BODY_EDITS_TABLE,
+ `CREATE TABLE IF NOT EXISTS task_human_snap(id TEXT PRIMARY KEY, at TEXT NOT NULL, due TEXT, children TEXT NOT NULL, body TEXT)`,
  `INSERT OR IGNORE INTO storage_control VALUES('rev','0')`,
 ];
 export async function initD1(env) {for(const sql of schema) await env.DB.prepare(sql).run();}
@@ -165,12 +167,16 @@ export async function ensureBodyEdits(env){
  const t=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='entity_body_edits'").first();
  if(!t)await env.DB.prepare(BODY_EDITS_TABLE).run();
 }
+export async function ensureHumanSnapTable(env){
+ const t=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='task_human_snap'").first();
+ if(!t)await env.DB.prepare("CREATE TABLE IF NOT EXISTS task_human_snap(id TEXT PRIMARY KEY, at TEXT NOT NULL, due TEXT, children TEXT NOT NULL, body TEXT)").run();
+}
 const rt = a => (a || []).map(x=>x.plain_text ?? x.text?.content ?? '').join('');
 const sourceIds = new WeakMap();
 export async function d1Environment(env) {
  let cached=sourceIds.get(env.DB);
  if(!cached || Date.now()-cached.at>5000) {cached={at:Date.now(),promise:env.DB.batch([env.DB.prepare('SELECT id,collection FROM entity_schemas'),env.DB.prepare("SELECT value FROM storage_control WHERE key='presence_page_id'")])};sourceIds.set(env.DB,cached);}
- if(!env.D1_READ_ONLY&&!optionsDone.has(env.DB)){optionsDone.add(env.DB);try{await ensureSchemaOptions(env);await ensureSchemaProperties(env);await ensureBodyEdits(env);await ensureShopping(env);await ensureMacJobs(env);}catch(e){optionsDone.delete(env.DB);console.error('ensureSchemaOptions failed',String(e?.message ?? e));}}
+ if(!env.D1_READ_ONLY&&!optionsDone.has(env.DB)){optionsDone.add(env.DB);try{await ensureSchemaOptions(env);await ensureSchemaProperties(env);await ensureBodyEdits(env);await ensureHumanSnapTable(env);await ensureShopping(env);await ensureMacJobs(env);}catch(e){optionsDone.delete(env.DB);console.error('ensureSchemaOptions failed',String(e?.message ?? e));}}
  const [sources,presence]=await cached.promise,copy={...env};
  for(const row of sources.results || [])if(collectionVars[row.collection])copy[collectionVars[row.collection]]=row.id;
  if(presence.results?.[0])copy.PRESENCE_PAGE_ID=presence.results[0].value;
@@ -578,7 +584,12 @@ export async function d1Notion(env,path,init={}) {
   }
   if(paths.length)stmts.unshift(env.DB.prepare(`UPDATE entities SET payload=json_set(payload,${paths.join(',')},'$.last_edited_time',?), revision=revision+1 WHERE id=?`).bind(...values,new Date().toISOString(),id));
   if(stmts.length)await env.DB.batch(stmts);
-  invalidate(env); return freshPage(env,id);
+  invalidate(env);
+  const fresh=await freshPage(env,id);
+  // 人対応 にした時点の本文・子・期日を控える。既に人対応のままの更新では控えを取り直さない (空振り防止 Check B, 2026-12-19)
+  const wasHuman=row.page.properties?.['ステータス']?.status?.name==='人対応';
+  if(row.collection==='tasks'&&!wasHuman&&fresh?.properties?.['ステータス']?.status?.name==='人対応'&&typeof recordHumanSnap==='function'){try{await recordHumanSnap(env,id);}catch(e){/* 控えは補助 */}}
+  return fresh;
  }
  if(path==='/pages'&&method==='POST'&&args.parent?.page_id)return createChildPage(env,args);
  if(path==='/pages'&&method==='POST') {
