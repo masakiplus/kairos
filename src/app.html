@@ -1080,10 +1080,12 @@
   };
 
   // ---- AI app routing (pure helpers; regression tests read this block) ----
-  // プルダウンとラジオは Grok Bot / Claude の 2 択。既定は Grok Bot。ChatGPT / Antigravity は選択肢から外した（保存値が残っていても既定に戻る）
-  const AI_APPS = { grok: "Grok Bot", claude: "Claude" };
-  let aiProvider = "grok";
-  try { const saved = localStorage.getItem("kairos_ai_app"); if (Object.hasOwn(AI_APPS, saved)) aiProvider = saved; } catch (e) {}
+  // プルダウンとラジオは Claude / Grok Bot の 2 択。既定は Claude (2026-12-22、それまでは Grok Bot)。ChatGPT / Antigravity は選択肢から外した（保存値が残っていても既定に戻る）
+  const AI_APPS = { claude: "Claude", grok: "Grok Bot" };
+  let aiProvider = "claude";
+  // 既定を変えたとき、前の既定のころに端末へ残った選択を引き継がないようキーを新しくした (旧 kairos_ai_app は読まない)
+  const AI_APP_KEY = "kairos_ai_app_v2";
+  try { const saved = localStorage.getItem(AI_APP_KEY); if (Object.hasOwn(AI_APPS, saved)) aiProvider = saved; } catch (e) {}
   const aiName = () => AI_APPS[aiProvider];
   // 2026-12-15: 同じタブでページ遷移する (https) リンクか。Grok Bot のプロンプトリンクがこれ。intent:// ・claude:// ・#ai-handoff= はページを離れない。
   // 離れるリンクを押した直後に history.back() (closeSheet / closeReader) を呼ぶと、遷移が「戻る」に取り消されて Grok Bot が開かない (シートの 🤖・読み取り画面・今週の石)
@@ -1383,7 +1385,7 @@
   function setAiProvider(selected) {
     if (!Object.hasOwn(AI_APPS, selected) || selected === aiProvider) return;
     aiProvider = selected;
-    try { localStorage.setItem("kairos_ai_app", selected); } catch (e) {}
+    try { localStorage.setItem(AI_APP_KEY, selected); } catch (e) {}
     // 選択を変えた時だけ一覧のリンクも作り直す。
     lastSig = ""; render(todayStr);
     if (!$("#sheetWrap").hidden) {

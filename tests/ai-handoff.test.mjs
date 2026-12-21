@@ -10,8 +10,8 @@ const ui = part('  // ---- AI handoff UI ----', '  // ---- end AI handoff UI ---
 const go = part('  function whiffBlock(', '  // ---- AI handoff UI ----');
 const aiHref = html.match(/  function aiHref\(.*\n/)[0];
 const task = { id:'a'.repeat(32), name:'日本語 <タスク> & "題名"', url:'https://www.notion.so/test' };
-function harness({ saved, android = false, mac = false, clipboard = async () => {} } = {}) {
-  const nodes = new Map(), listeners = [], calls = [], store = new Map(saved ? [['kairos_ai_app', saved]] : []);
+function harness({ saved, key = 'kairos_ai_app_v2', android = false, mac = false, clipboard = async () => {} } = {}) {
+  const nodes = new Map(), listeners = [], calls = [], store = new Map(saved ? [[key, saved]] : []);
   const node = (key) => {
     if (!nodes.has(key)) nodes.set(key, { value:'', textContent:'', open:false, hidden:true,
       showModal() { this.open = true; }, close() { this.open = false; },
@@ -33,19 +33,20 @@ function harness({ saved, android = false, mac = false, clipboard = async () => 
 }
 const decode = href => JSON.parse(decodeURIComponent(href.slice('#ai-handoff='.length)));
 
-test('既定はGrok Bot。未保存・未知・外したアプリの保存値は Grok Bot に戻る', () => {
-  assert.equal(harness().run('aiProvider'), 'grok');
+test('既定はClaude。未保存・未知・外したアプリの保存値は Claude に戻り、旧キーの選択は引き継がない', () => {
+  assert.equal(harness().run('aiProvider'), 'claude');
   assert.equal(harness({saved:'grok'}).run('aiProvider'), 'grok');
   assert.equal(harness({saved:'claude'}).run('aiProvider'), 'claude');
-  for (const saved of ['invalid', 'chatgpt', 'antigravity']) assert.equal(harness({saved}).run('aiProvider'), 'grok', saved);
+  for (const saved of ['invalid', 'chatgpt', 'antigravity']) assert.equal(harness({saved}).run('aiProvider'), 'claude', saved);
+  assert.equal(harness({saved:'grok', key:'kairos_ai_app'}).run('aiProvider'), 'claude', '旧キー');
   const h = harness();
   const sel = h.run('aiSelectHtml()');
-  assert.match(sel, /value="grok" selected/);
-  assert.match(sel, /value="claude"/);
+  assert.match(sel, /value="claude" selected/);
+  assert.match(sel, /value="grok"/);
   assert.doesNotMatch(sel, /ChatGPT|Antigravity|chatgpt|antigravity/);
   const pick = h.run('aiPickHtml("list")');
   assert.match(pick, /role="radiogroup"/);
-  assert.match(pick, /value="grok" checked/);
+  assert.match(pick, /value="claude" checked/);
   assert.match(pick, />Grok Bot</);
   assert.match(pick, />Claude</);
 });
@@ -142,13 +143,13 @@ test('コピー成功と失敗を区別し、失敗時は手動コピーでき�
 test('選択だけを保存し依頼文を保存しない。リンクを再描画する', () => {
   const h = harness(); const onChange = h.listeners.find(([type]) => type === 'change')[1];
   onChange({ target:{ id:'aiProvider', value:'chatgpt' } });
-  assert.equal(h.run('aiProvider'),'grok', '選択肢に無いアプリは保存しない');
+  assert.equal(h.run('aiProvider'),'claude', '選択肢に無いアプリは保存しない');
   assert.equal(h.store.size, 0);
-  onChange({ target:{ id:'aiProvider', value:'claude' } });
-  assert.equal(h.run('aiProvider'),'claude'); assert.equal(h.store.get('kairos_ai_app'),'claude');
+  onChange({ target:{ id:'aiProvider', value:'grok' } });
+  assert.equal(h.run('aiProvider'),'grok'); assert.equal(h.store.get('kairos_ai_app_v2'),'grok');
   assert.equal(h.store.size,1); assert.equal(h.context.lastSig,''); assert.deepEqual(h.calls,[['render']]);
-  onChange({ target:{ dataset:{ aiApp:'' }, value:'grok' } });
-  assert.equal(h.run('aiProvider'),'grok'); assert.equal(h.store.get('kairos_ai_app'),'grok');
+  onChange({ target:{ dataset:{ aiApp:'' }, value:'claude' } });
+  assert.equal(h.run('aiProvider'),'claude'); assert.equal(h.store.get('kairos_ai_app_v2'),'claude');
 });
 
 test('保存済みの別AIチャットを開くだけでは処理中にしない', () => {
@@ -279,7 +280,7 @@ test('Claude向けのD1依頼文は kairos_begin を案内し、規約の読み�
 const grokText = (href) => decodeURIComponent(String(href).split('&text=')[1]);
 
 test('Grok Bot の URL は bot-id を使い、禁止文字を除き、1000字と URL 2000字に収める', () => {
-  const h = harness();
+  const h = harness({ saved:'grok' });
   assert.equal(h.run('GROK_BOT_ID'), '3ed9fde1-68e6-4739-9ab5-84438566e9c3');
   const cases = [
     ['a\nb\tc', 'a b c'],
@@ -351,7 +352,7 @@ test('🤖 の離れるリンク（シート・読み取り画面・今週の石
 
 
 test('Grok Bot の依頼文: 日本語の長いメモでも固定の指示は切れず、URL 2000 字に収まる (12/15 の切れの回帰)', () => {
-  const h = harness();
+  const h = harness({ saved:'grok' });
   const id = '440a0ed3744645089d144f9271b186c4';
   const page = 'https://tasks-pwa.masaki-saito.workers.dev/?page=' + id;
   const rawDesc = 'なぜ: 12/13 に基本施術料32万円を分割ではなく一括で払った（2026-12-14 先生）。2026年分の矯正費は検査・診断3万円＋基本施術料になり、ふるさと納税の上限は「12月に32万円」前提（約2.5万円下げ）で計算し直す。\n何を: 支払日・支払方法・領収額を確かめ、「2026年分 医療費控除 台帳」と医療費控除タスクに入れ、2026年のふるさと納税の上限を一括前提で再計算する。';
@@ -374,7 +375,7 @@ test('Grok Bot の依頼文: 日本語の長いメモでも固定の指示は切
 });
 
 test('Grok Bot の依頼文: メモが短ければ全部入り、切れの印は付かない。空メモは「メモ:」自体を出さない', () => {
-  const h = harness();
+  const h = harness({ saved:'grok' });
   h.context.task = { ...task, rawDesc: 'なぜ: 短い\n何を: 確認' };
   const t1 = grokText(h.run('aiHref(task,"run")'));
   assert.match(t1, /メモ: なぜ: 短い 何を: 確認$/);
@@ -386,7 +387,7 @@ test('Grok Bot の依頼文: メモが短ければ全部入り、切れの印は
 });
 
 test('Grok Bot の依頼文: 長いメモ・長い名前・長い追加の指示・先行が重なっても固定の指示は欠けず、サロゲートも割れない', () => {
-  const h = harness();
+  const h = harness({ saved:'grok' });
   const fixedTail = 'kairos_get で本文と前のタスクのメモを読み、操作規約どおり処理し、終わるときAI処理開始を空にしてください。';
   h.context.chain = Array.from({ length: 6 }, (_, i) => ({ name: '先行タスクその' + i + 'あいうえおかきくけこ', url: 'https://tasks-pwa.masaki-saito.workers.dev/?page=' + String(i).repeat(32) }));
   for (const [label, rawDesc] of [['日本語', 'あ'.repeat(5000)], ['絵文字', '😀𠮷'.repeat(2000)], ['ASCII', 'x'.repeat(5000)]]) {
@@ -411,7 +412,7 @@ test('Grok Bot の依頼文: 長いメモ・長い名前・長い追加の指示
 });
 
 test('Grok Bot の依頼文: 追加の指示はメモより先に入り、先行は run のときだけ付く', () => {
-  const h = harness();
+  const h = harness({ saved:'grok' });
   h.context.task = { ...task, rawDesc: 'なぜ: 理由\n何を: 作業' };
   h.run('aiExtra = { id: task.id, text: "急ぎで" }; $("#sheetWrap").hidden = false');
   h.context.chain = [{ name: '先行A', url: 'https://kairos.test/?page=1' }];
