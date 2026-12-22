@@ -27,3 +27,9 @@ test('docs/sessions.md が正本で、書き方の表と Decisions との関係�
   for (const w of ['database: "sessions"', '手戻り', '対象スキル', '関連決定', '残課題ハーベスタ', '書かないこと'])
     assert.ok(s.includes(w), w);
 });
+
+test('MCP の出力に、古い依頼文が残る計算列「🤖 Claudeへ」を出さない', () => {
+  const s = read('../src/mcp.js');
+  assert.match(s, /HIDDEN_PROPS = new Set\(\["🤖 Claudeへ"\]\)/);
+  assert.match(s, /if \(HIDDEN_PROPS\.has\(name\)/);
+});

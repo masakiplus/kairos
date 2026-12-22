@@ -302,11 +302,14 @@ function plain(p) {
   return v;
 }
 
+// 使わない計算列。値は Notion 時代に書き出した依頼文のまま残っているので、AI に読ませない (2026-12-23。🤖 の依頼文は画面が自前で組む)
+const HIDDEN_PROPS = new Set(["🤖 Claudeへ"]);
+
 function flat(page, { cols, truncate = 0 } = {}) {
   const out = { id: page.id };
   if (page.icon?.emoji) out.icon = page.icon.emoji;
   for (const [name, p] of Object.entries(page.properties ?? {})) {
-    if (cols && !cols.includes(name)) continue;
+    if (HIDDEN_PROPS.has(name) || (cols && !cols.includes(name))) continue;
     let val = plain(p);
     if (val === null || val === undefined || val === "" || val === false || (Array.isArray(val) && !val.length)) continue;
     if (truncate && typeof val === "string" && val.length > truncate) val = val.slice(0, truncate) + "…";
