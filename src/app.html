@@ -830,7 +830,7 @@
   try { habitsData = JSON.parse(localStorage.getItem("habits:data") || "null"); } catch (e) { habitsData = null; }
   let COMPANIONS = []; try { COMPANIONS = JSON.parse(localStorage.getItem("companions") || "[]"); } catch (e) {} // 👥 実行環境 の「〜と」タグ。Worker がスキーマから読む (2026-10-12)
   let PHONE_ENV = "スマホ"; try { PHONE_ENV = localStorage.getItem("phoneEnv") || PHONE_ENV; } catch (e) {} // 📱 スマホの選択肢名 (2026-10-15 に iPhone からリネーム)。Worker がスキーマに実在する方を /api/tasks に添える
-  let DELEGATES = JSON.parse(localStorage.getItem("delegates") || "[]"); // 担当 の選択肢。Worker が Notion のスキーマから読んで /api/tasks に添える
+  let DELEGATES = JSON.parse(localStorage.getItem("delegates") || "[]"); // 担当 の選択肢。Worker がスキーマから読んで /api/tasks に添える
   // タブごとの追加の既定 (2026-11-15)。使う関数は「---- タブごとの追加」節
   const ADD_TABS = {
     today: { ph: "今日やるを1件（期日=今日）", note: "期日=今日" },
@@ -1205,11 +1205,11 @@
   const aiIcon = () => aiProvider === "claude" ? ICONS.claude : "🤖";
   function storagePrompt(q, conn = false) {
     if (typeof window === "undefined" || window.KAIROS_STORAGE !== "d1" || q.includes("【保存先: Kairos D1】")) return q;
-    return q.replace(/Notion/g, "Kairos D1").replace(/(?:終わったら )?📻 Sessions に足跡を\s*1\s*行。/g, "作業記録はKairosタスクの本文に追記してください。") +
+    return q +
       // conn=true (2026-11-14): Claude のチャットは Kairos コネクタ経由。規約は接続時の説明で届いているので読み直させない (開始までの往復を減らす)
       (conn
-        ? "\n【保存先: Kairos D1】正本はKairosのD1です。Notionのコピーを更新しないでください。操作規約はKairosコネクタの説明に入っているので読み直しは不要です。コネクタが使えない場合はユーザーに接続を依頼し、更新済みと報告しないでください。会話の足跡は終わるときKairosのsessionsに1件書いてください（NotionのSessionsは退役）。"
-        : "\n【保存先: Kairos D1】正本はKairosのD1です。Notionのコピーを更新しないでください。操作規約とAPIは " + location.origin + "/api/storage/agent を確認してください。APIの認証が使えない場合はユーザーに接続を依頼し、更新済みと報告しないでください。会話の足跡は終わるときKairosのsessionsに1件書いてください（NotionのSessionsは退役）。");
+        ? "\n【保存先: Kairos D1】読み書きする先はKairosだけです。操作規約はKairosコネクタの説明に入っているので読み直しは不要です。コネクタが使えない場合はユーザーに接続を依頼し、更新済みと報告しないでください。会話の足跡は終わるときKairosのsessionsに1件書いてください。"
+        : "\n【保存先: Kairos D1】読み書きする先はKairosだけです。操作規約とAPIは " + location.origin + "/api/storage/agent を確認してください。APIの認証が使えない場合はユーザーに接続を依頼し、更新済みと報告しないでください。会話の足跡は終わるときKairosのsessionsに1件書いてください。");
   }
   function sessionProvider(url) {
     try {
@@ -1244,7 +1244,7 @@
       const what = mode === "update"
         ? "内容（期日・実行環境・説明・サブタスク）を見直して更新してください。"
         : hasChain ? "先行から順に進めてください。" : "進めてください。";
-      const d1 = (typeof window !== "undefined" && window.KAIROS_STORAGE === "d1") ? "正本はKairosのD1です。Notionは更新しないでください。" : "";
+      const d1 = (typeof window !== "undefined" && window.KAIROS_STORAGE === "d1") ? "読み書きする先はKairosだけです。" : "";
       const fixed = "「" + name + "」を" + what + "ページ: " + page + " id: " + id + "。kairos_get で本文と前のタスクのメモを読み、操作規約どおり処理し、終わるときAI処理開始を空にしてください。" + d1;
       return composeGrokTask(fixed, [
         { label: "【追加の指示】", text: extraOf(t), more: "…（以下省略）" },
@@ -1722,7 +1722,7 @@
   const SIT_AXES = { place: ["自宅", "職場", "外出"], tool: ["Mac", PHONE_ENV, "電話", "紙・郵送"], time: ["早朝"] }; // tool[1] はスマホ (Worker から来た名前で差し替わる)
   const TOOL_LABEL = { Mac: "Mac", "スマホ": "スマホ", iPhone: "スマホ", "電話": "電話", "紙・郵送": "紙" };
   const isMorning = () => { const h = new Date().getHours(); return h >= 22 || h < 6; }; // 🌅 早朝の窓 = 22:00〜05:59 (2026-10-15 利用者「早朝の時間帯は夜10時から朝6時まで」。深夜と早朝を分けない)。端末の時刻で判定
-  // 📍 今の居場所 (位置受信 Worker → Notion) を場所の第一の出どころにする。古い (3h) か取れないときは曜日・時刻の推定に落ちる
+  // 📍 今の居場所 (位置受信 Worker → Kairos) を場所の第一の出どころにする。古い (3h) か取れないときは曜日・時刻の推定に落ちる
   let whereData = null, whereAt = 0;
   function pollWhere() {
     if (Date.now() - whereAt < 5 * 60_000) return;
@@ -2160,7 +2160,7 @@
       <div class="smain"><section class="sec"><h2>購入 <span class="cnt">${d.items.length} 件 · ${yen(T.amount)}</span></h2>${d.items.length ? d.items.map(shopRowHtml).join("") : '<div class="hint">なし</div>'}</section>
       <div class="hint">並びはセール窓の開始日順（窓なしは末尾）。必要度Cは起票から30日は冷却中。値の変更はシートの🤖から</div></div>`;
   }
-  // 🗂 見直し (Phase C-9): 1 問ずつ。答えは Worker が Notion に書く。「今は決めない」は端末内で飛ばす (Decisions は 提示済み にする)
+  // 🗂 見直し (Phase C-9): 1 問ずつ。答えは Worker が D1 に書く。「今は決めない」は端末内で飛ばす (Decisions は 提示済み にする)
   // 決めるタブ (2026-10-15 改修 A〜F): 種類の帯＋なぜ今か＋定型の問い＋種類チップ＋依存・日程は図
   const KIND = {
     "decision": { ic: "🧠", t: "未決を決める" }, "project-close": { ic: "📁", t: "PJ を閉じる？" }, "task-carry": { ic: "↻", t: "繰り越し" },
@@ -2975,7 +2975,7 @@ ${numbered([...REVIEW_POLICY, goal])}`);
     const pp = $("#pgPrev"), pn = $("#pgNext");
     if (pp) pp.onclick = () => sheetStep(-1);
     if (pn) pn.onclick = () => sheetStep(1);
-    // Notion の URL を取り出す（別セッションの Claude に貼る用。2026-09-30）
+    // タスクのページ URL を取り出す（別セッションの Claude に貼る用。2026-09-30）
     $("#copyUrl").onclick = async (e) => {
       e.preventDefault();
       try { await navigator.clipboard.writeText(t.url); toast("URL をコピーしました"); }
@@ -3272,7 +3272,7 @@ ${numbered([...REVIEW_POLICY, goal])}`);
     });
   }
   function openStoneSheet(r) {
-    const st = r.stone; const t = st.taskId ? { id: st.taskId, name: st.name, url: st.url || ("https://www.notion.so/" + st.taskId.replace(/-/g, "")) } : null;
+    const st = r.stone; const t = st.taskId ? { id: st.taskId, name: st.name, url: st.url || (location.origin + "/?page=" + st.taskId.replace(/-/g, "")) } : null;
     $("#sheet").innerHTML = `<div class="grab"></div><div class="head"><h3>${st.icon ? st.icon + " " : ""}${esc(st.name)}</h3><button class="close" aria-label="閉じる">✕</button></div>
       <div class="sub">${esc(r.name)} の今週の石${st.until ? `（〜${esc(st.until)}）` : ""}${st.due ? ` · 期日 ${fmtDate(st.due)}` : ""}</div>
       <div class="list">${t ? `<a href="${aiHref(t, "run")}" data-stoneai><span class="ic">${aiIcon()}</span>🤖 ${aiName()} に進めてもらう</a><a href="${t.url}" target="_blank" rel="noopener"><span class="ic">📄</span>Kairos で開く</a>` : ""}

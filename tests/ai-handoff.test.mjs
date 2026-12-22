@@ -167,16 +167,18 @@ test('保存済みの別AIチャットを開くだけでは処理中にしない
   }
 });
 
-test('D1モードの依頼文はD1の正本と認証付きAPIを示し、Notionの更新を求めない',()=>{
+test('D1モードの依頼文はD1の正本と認証付きAPIを示し、Notionに触れない',()=>{
  const h=harness();
  h.run('aiProvider="chatgpt"');
  h.context.window={KAIROS_STORAGE:'d1'};h.context.location.origin='https://kairos.test';
  h.context.task={...task,url:'https://kairos.test/?page='+task.id};
  const d=decode(h.run('aiHref(task)'));
  assert.match(d.prompt,/【保存先: Kairos D1】/);
- assert.match(d.prompt,/Notionのコピーを更新しない/);
+ assert.match(d.prompt,/読み書きする先はKairosだけです/);
  assert.match(d.prompt,/https:\/\/kairos.test\/api\/storage\/agent/);
- assert.doesNotMatch(d.prompt,/Notionを更新できる場合/);
+ assert.doesNotMatch(d.prompt.replaceAll(task.url,''),/Notion/);
+ h.context.task={...h.context.task,name:'Notion を解約する'};
+ assert.match(decode(h.run('aiHref(task)')).prompt,/「Notion を解約する」/);
  assert.equal((d.prompt.match(/【保存先: Kairos D1】/g)||[]).length,1);
 });
 
@@ -364,7 +366,7 @@ test('Grok Bot の依頼文: 日本語の長いメモでも固定の指示は切
   assert.ok(href.length <= 2000, String(href.length));
   assert.ok([...text].length <= 1000);
   // 固定の指示は丸ごと入る (12/15 は「処理し、」で切れていた)
-  for (const s of [name, page, 'id: ' + id, 'kairos_get で本文と前のタスクのメモを読み、操作規約どおり処理し、終わるときAI処理開始を空にしてください。', 'Notionは更新しないでください。']) assert.ok(text.includes(s), s);
+  for (const s of [name, page, 'id: ' + id, 'kairos_get で本文と前のタスクのメモを読み、操作規約どおり処理し、終わるときAI処理開始を空にしてください。', '読み書きする先はKairosだけです。']) assert.ok(text.includes(s), s);
   // 固定の指示が先頭で、メモは最後に「…（続きは Kairos）」で切れる
   assert.ok(text.indexOf('kairos_get') < text.indexOf('メモ: '));
   assert.ok(text.endsWith('…（続きは Kairos）'), text.slice(-30));
