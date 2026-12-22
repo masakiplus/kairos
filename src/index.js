@@ -13,6 +13,8 @@
  *   GET  /api/tasks?view=today|can|phone|cloud|nostart   一覧 (nostart は開始日が空の未完了, 2026-11-16)。Notion の 📱ビュー3本と同じフィルタ (cloud は 2026-10-29 追加)
  *   POST /api/tasks              {name} タイトルだけで起票 (残りは 04:45 の棚卸しが補完)
  *   GET  /api/tasks/:id/detail   概要 (説明プロパティ + 本文の先頭 40 ブロック)。メニューを開いたときだけ (2026-09-30)
+ *   POST /api/tasks/:id/ai?mode=run|update&provider=duet {note}  📮 Duet に渡す印 (AI渡し先=Duet)。AI処理開始 は立てず、Duet の便が duet-claim で取ったときに立つ (2026-12-22)
+ *   POST /api/tasks/:id/duet-claim  📮 の付いたタスクを Duet の便が取る。先に取られていれば 409。kairos_begin が呼ぶ
  *   POST /api/tasks/:id/ai?mode=run|update  🤖 に渡した印 (AI処理開始=今, AI処理種別=実行/更新)。ai-clear で外す (2026-09-30, 種別 2026-10-03)
  *     &provider=<AIアプリ>&dev=android|mac|web を付けると、飛んだ入口 (cloud/mac/cowork) を D1 の launch_log に 1 行残す (2026-10-29)
  *   GET  /api/entry/rules  入口の切り分け規則 (launches.js)。POST /api/entry/fill?dry=1 実行環境が空の未完了を規則で埋める (夜間の棚卸し用)
@@ -45,7 +47,7 @@
 import { labRoute } from "./lab.js"; // D1 移行の実験 (2026-10-17)。/api/lab/* だけ
 import { tapsAdd, tapsReport } from "./taps.js";
 import { ENTRY_RULES, USAGE_LOG_TASK_ID, classifyEntry, launchEntry, cloudRepo, launchAdd, launchRows, launchStamp, metaFps, parseUsageRows, weeklyReport, weekStart } from "./launches.js";
-import { d1Notion, d1Task, storageRoute, d1Environment, revDB, cachedJson } from "./d1.js";
+import { d1Notion, d1Task, storageRoute, d1Environment, revDB, cachedJson, claimDuet, duetClear } from "./d1.js";
 import { knowledgeRoute } from "./knowledge.js"; // 知識文書 (PRJ・archive・ref) のパス解決・早送りの門 (2026-10-29)
 import { isMcpPath, mcpRoute } from "./mcp.js";
 import { attachWhiff, guardLaunch, filterAiCandidates } from "./whiff.js";
@@ -212,6 +214,11 @@ const VIEWS = {
       { property: "期日", direction: "ascending" },
     ],
   },
+  // 📮 Duet 待ち (2026-12-22): Duet に渡した印が付いていて、いま処理中でないもの。Duet の便が拾う一覧 (先に渡した順)
+  duet: {
+    filter: { and: [NOT_DONE, { property: "AI渡し先", select: { equals: "Duet" } }] },
+    sorts: [{ property: "AI渡し時刻", direction: "ascending" }],
+  },
   // 開始日なし (2026-11-16): 開始日が空の未完了 (できるか未確認) を期日に関係なく全部。棚卸しで開始日を埋めるための一覧。委任中は除く (passesView)
   nostart: {
     filter: { and: [NOT_DONE, { property: "開始日", date: { is_empty: true } }] },
@@ -272,6 +279,7 @@ async function phoneEnvName(env) { return (await loadSchemaLists(env)).phone; }
 // 画面や旧キャッシュが旧名で渡してきても、スキーマに実在する名前に揃える
 function normEnvTags(tags, phone) { return [...new Set((tags ?? []).map((n) => (PHONE_ENV_NAMES.includes(n) ? phone : n)))]; }
 async function companions(env) { const c = await loadSchemaLists(env); return { list: c.companions, ok: c.ok }; } // ok=false ＝ まだ一度も読めていない (画面は前回の値を保つ)
+const DUET_MAX_TRIES = 2; // Duet の便が同じ依頼に取りかかる回数の上限 (2026-12-22)
 const AI_ACTIVE_MS = 2 * 60 * 60 * 1000; // 🤖 処理中とみなす上限 (2026-09-30 決定: 2時間)
 
 // 🤖 の入口 (cloud/cowork, launches.js) を一覧の各タスクに載せる (2026-11-17)。画面の 🤖 はこれで飛び先を決め、クラウドで タブもこれで絞る
@@ -312,6 +320,10 @@ function pageToTask(page) {
     aiMode: p["AI処理種別"]?.select?.name ?? null, // 実行 / 更新 (2026-10-03)。AI処理開始 と同時に立てる
     aiSession: p["AIセッション"]?.url ?? null, // 受けた Claude が開始時に書く自分のチャット URL (§11-5, 2026-10-03)。Kairos の「セッションを開く」
     aiActive: (() => { const t = Date.parse(p["AI処理開始"]?.date?.start ?? ""); return !!t && (Date.now() - t) < AI_ACTIVE_MS && p["完了"]?.checkbox !== true; })(),
+    // 📮 Duet に渡した印 (2026-12-22)。aiTo があって aiActive でなければ順番待ち、aiActive なら Duet が処理中
+    aiTo: p["AI渡し先"]?.select?.name ?? null,
+    aiToAt: p["AI渡し時刻"]?.date?.start ?? null,
+    aiNote: (p["AI追加指示"]?.rich_text ?? []).map((t) => t.plain_text).join("") || null,
     rawDesc: (p["説明"]?.rich_text ?? []).map((t) => t.plain_text).join(""),
     // ⭐ 今日の3つ (MIT, 2026-10-06): 当日の日付が入っていれば真。翌日には自然に外れる
     mit: (p["今日の3つ"]?.date?.start ?? "").slice(0, 10) === todayJst(),
@@ -1101,6 +1113,7 @@ async function closeProject(env, projectId, note) {
 // 式の再計算が遅れて古い結果が返ることもあるので、素の 期日・開始日 から確かめ直す。
 function passesView(t, view, today) {
   if (t.done) return false;
+  if (view === "duet") return t.aiTo === "Duet" && !t.aiActive; // 本人が名指しで渡したものなので、委任・開始日・先行では絞らない
   if (view === "delegated") return !!t.owner;
   if (t.owner) return false; // 委任中は自分のタブに出さない (2026-10-01)。PJ別にも出さず「委任」タブで見る
   if (view === "project") return t.projectIds.length > 0; // 待機・待ちも含めて全部
@@ -1157,7 +1170,7 @@ async function listTasks(env, view) {
     cursor = r.has_more ? r.next_cursor : undefined;
   } while (cursor && out.length < 300);
   // 🤖 処理中のタスクはどのタブにも出す (2026-10-03)。ビューのフィルタに関係なく AI処理開始 が立っている未完了を足す
-  try {
+  if (view !== "duet") try { // Duet の便が拾う一覧には処理中を混ぜない
     const r = await notion(env, `/data_sources/${env.TASKS_DATA_SOURCE_ID}/query`, {
       method: "POST",
       body: JSON.stringify({ filter: { and: [NOT_DONE, { property: "AI処理開始", date: { is_not_empty: true } }] }, page_size: 50 }),
@@ -1783,7 +1796,7 @@ const kairosWorker = {
         if (typeof attachWhiff === "function") try { await attachWhiff(env, [cur], todayJst()); } catch (e) { /* 印は補助 */ }
         const resume = url.searchParams.get("resume") === "1";
         const gate = typeof guardLaunch === "function" ? await guardLaunch(env, cur, { resume }) : { ok: true };
-        return json({ ok: gate.ok !== false, error: gate.error || null, touchedToday: !!cur.touchedToday, userTurn: !!cur.userTurn, aiSkip: !!cur.aiSkip, message: cur.whiffMessage || gate.error || null, reason: gate.reason || null });
+        return json({ ok: gate.ok !== false, error: gate.error || null, touchedToday: !!cur.touchedToday, userTurn: !!cur.userTurn, aiSkip: !!cur.aiSkip, aiTo: cur.aiTo, message: cur.whiffMessage || gate.error || null, reason: gate.reason || null });
       }
       // ⏭ 先行タスクを置き換える (2026-10-07, 依存の洗い出し A): body {ids:[...]} を 先行タスク にそのまま入れる (空で全部外す)。自分自身と循環は弾く
       const mpr = path.match(/^\/api\/tasks\/([0-9a-f-]{32,36})\/preds$/);
@@ -1812,6 +1825,7 @@ const kairosWorker = {
         if ("owner" in b) props["担当"] = { select: b.owner ? { name: b.owner } : null };
         if ("desc" in b) props["説明"] = { rich_text: [{ text: { content: String(b.desc ?? "").slice(0, 1900) } }] };
         if ("mitRaw" in b) props["今日の3つ"] = { date: b.mitRaw ? { start: b.mitRaw } : null }; // 延期で外した ⭐ の取り消し (2026-10-23)
+        if ("aiTo" in b && !b.aiTo && (await getTask(env, mr[1])).aiTo) Object.assign(props, duetClear()); // 📮 Duet に渡したのを取り消す (2026-12-22)
         if ("aiSince" in b) props["AI処理開始"] = { date: b.aiSince ? { start: b.aiSince } : null };
         if (Array.isArray(b.env)) props["実行環境"] = { multi_select: b.env.map((name) => ({ name })) }; // 🌅 早朝向き の付け外しの取り消し (2026-10-12)
         // PJ の付け替えの取り消し (2026-10-06)。控えと今が違うときだけ戻す (他の操作の取り消しで PJ を触らない)
@@ -1828,7 +1842,7 @@ const kairosWorker = {
         if (!Object.keys(props).length) return json({ error: "nothing to restore" }, 400);
         return json({ task: await patchTask(env, mr[1], props) });
       }
-      const m = path.match(/^\/api\/tasks\/([0-9a-f-]{32,36})\/(done|reopen|defer|wait|human|mac|start|skip|dup|evening|daytime|ai|ai-clear|delegate|mit|mit-clear|due|project|doing|todo|morning|morning-clear|env)$/);
+      const m = path.match(/^\/api\/tasks\/([0-9a-f-]{32,36})\/(done|reopen|defer|wait|human|mac|start|skip|dup|evening|daytime|ai|ai-clear|duet-claim|delegate|mit|mit-clear|due|project|doing|todo|morning|morning-clear|env)$/);
       if (m && req.method === "POST") {
         const [, id, action] = m;
         // 🤖 を押した印。Claude を起動する直前に立て、Claude が終了時に空にする (§11)。ai-clear は人が手で外す用
@@ -1844,8 +1858,19 @@ const kairosWorker = {
           // AI処理種別 (2026-10-03)。resume でも mode= が来ていればそれに従う (2026-10-08: 前回のセッションで「更新」を頼むとき)
           const mq = url.searchParams.get("mode");
           const mode = mq === "update" ? "更新" : mq === "run" ? "実行" : (resume ? (cur.aiMode || "実行") : "実行");
+          // 📮 Duet (2026-12-22): 外から起こす口が無いので、ここでは印を付けるだけ。AI処理開始・launch_log の打刻は便が取ったとき (duet-claim) に付ける。
+          // 即時に知らせる方法ができたら、下の patchTask のあとに 1 行足す (印は残るので、知らせが届かなくても便が拾う)
+          if (url.searchParams.get("provider") === "duet") {
+            if (cur.done) return json({ error: "完了済みのタスクは渡せません" }, 409);
+            if (cur.aiActive) return json({ error: "AI が処理中です。終わってから渡してください" }, 409);
+            const b = await req.json().catch(() => ({}));
+            const note = String(b?.note ?? "").trim().slice(0, 800);
+            const props = { "AI渡し先": { select: { name: "Duet" } }, "AI渡し時刻": { date: { start: new Date().toISOString() } }, "AI追加指示": { rich_text: note ? [{ text: { content: note } }] : [] }, "AI処理開始": { date: null }, "AI処理種別": { select: { name: mode } } };
+            if (cur.status === "人対応" || cur.status === MAC_WAIT) props["ステータス"] = { status: { name: "進行中" } };
+            return json({ task: await patchTask(env, id, props) });
+          }
           // AIセッション は前回の URL が残っていると新セッションと紛れるので空にしてから Claude に書かせる (resume のときは残す)
-          const props = { "AI処理開始": { date: { start: new Date().toISOString() } }, "AI処理種別": { select: { name: mode } }, ...(resume ? {} : { "AIセッション": { url: null } }) };
+          const props = { "AI処理開始": { date: { start: new Date().toISOString() } }, "AI処理種別": { select: { name: mode } }, ...(resume ? {} : { "AIセッション": { url: null } }), ...(cur.aiTo ? duetClear() : {}) }; // Duet 待ちをほかの AI に渡し直したら、Duet の印は外す
           if (cur.status === "人対応" || cur.status === MAC_WAIT) props["ステータス"] = { status: { name: "進行中" } }; // 人対応・Mac待ち を Claude に渡し直したら進行中へ (Mac待ち は 2026-11-17)
           const task = await patchTask(env, id, props);
           // 入口の打刻 (2026-10-29): どの入口へ飛んだかを launch_log に 1 行。失敗しても 🤖 の印は返す
@@ -1856,7 +1881,28 @@ const kairosWorker = {
           } catch (e) { /* 打刻は補助 */ }
           return json({ task });
         }
-        if (action === "ai-clear") return json({ task: await patchTask(env, id, { "AI処理開始": { date: null }, "AI処理種別": { select: null } }) });
+        if (action === "ai-clear") {
+          const queued = (await getTask(env, id)).aiTo; // 順番待ちの 📮 も「解除」で外す
+          return json({ task: await patchTask(env, id, { "AI処理開始": { date: null }, "AI処理種別": { select: null }, ...(queued ? duetClear() : {}) }) });
+        }
+        // 📮 Duet の便がタスクを取る (2026-12-22)。便が重なっても 1 つだけが取れる。前の便が途中で落ちたもの (2 時間超) は取り直せるが、
+        // 渡してから DUET_MAX_TRIES 回取っても終わらないものは、同じ所で落ち続けるので 人対応 にして本人へ返す
+        if (action === "duet-claim") {
+          const cur = await getTask(env, id);
+          if (cur.aiTo !== "Duet" || cur.done) return json({ error: "Duet に渡されていないタスクです" }, 409);
+          if (cur.aiActive) return json({ error: "Duet の別の便が処理中です", busy: true }, 409);
+          const since = Date.parse(cur.aiToAt ?? "") || Date.now() - 7 * 86400000;
+          const tries = (await launchRows(env, since)).filter((x) => x.entry === "duet" && x.task_id === id.replace(/-/g, "")).length;
+          if (tries >= DUET_MAX_TRIES) {
+            const why = `Duet 停止 (${todayJst()}): ${tries} 回取りかかって途中で止まったため、本人へ戻した`;
+            const rest = (cur.rawDesc ?? "").replace(/^Duet 停止 \([^)]*\): .*\n?/m, "");
+            await patchTask(env, id, { "ステータス": { status: { name: "人対応" } }, "AI処理開始": { date: null }, "AI処理種別": { select: null }, "説明": { rich_text: [{ text: { content: (why + (rest ? "\n" + rest : "")).slice(0, 1900) } }] } });
+            return json({ error: `${tries} 回取りかかって途中で止まったため、人対応 に戻しました`, gaveUp: true }, 409);
+          }
+          if (!(await claimDuet(env, id, { staleMs: AI_ACTIVE_MS }))) return json({ error: "Duet の別の便が先に取りました", busy: true }, 409);
+          try { await launchAdd(env, { taskId: id, entry: "duet", mode: cur.aiMode || "実行", device: null, rule: classifyEntry(cur).entry }); } catch (e) { /* 打刻は補助 */ }
+          return json({ ok: true, mode: cur.aiMode || "実行", note: cur.aiNote, handedAt: cur.aiToAt, attempt: tries + 1 });
+        }
         // 家族へ委任 (2026-10-01): 担当 を立てる。to= 空で自分に戻す。選択肢に無い名前は 400
         if (action === "delegate") {
           const to = (url.searchParams.get("to") ?? "").trim();

@@ -75,6 +75,10 @@ export async function ensureSchemaOptions(env) {
 export const propertyMigrations = [
  // 📝 drill_queue (2026-12-09): 採点した紙の原本 (Drive) のリンク。チャットや Telegram に貼った写真は原本が残らず、後から見直せなかったため。Mac の pull_srs_queue.py が sheet_log の url に渡す
  {collection:'drill_queue',name:'原本',def:{id:'kairos-genpon',name:'原本',type:'url',url:{}}},
+ // 📮 Duet に渡す (2026-12-22): Claude Duet は外から起こせないので、押したら印だけ付け、Duet の1時間ごとの便が拾う (docs/ai-handoff.md)
+ {collection:'tasks',name:'AI渡し先',def:{id:'kairos-ai-to',name:'AI渡し先',type:'select',select:{options:[{id:'ai-to-duet',name:'Duet',color:'orange',description:null}]}}},
+ {collection:'tasks',name:'AI渡し時刻',def:{id:'kairos-ai-to-at',name:'AI渡し時刻',type:'date',date:{}}},
+ {collection:'tasks',name:'AI追加指示',def:{id:'kairos-ai-note',name:'AI追加指示',type:'rich_text',rich_text:{}}},
 ];
 export async function ensureSchemaProperties(env) {
  const stmts=propertyMigrations.map(({collection,name,def})=>{
@@ -509,6 +513,26 @@ function taskFutureStartStatus(props,current,defs){
  if(st==='待ち'||st==='完了'||st==='未着手'||(st&&!FUTURE_START_ACTIVE.has(st)))return props;
  return {...props,'ステータス':{status:{name:'未着手'}}};
 }
+// 📮 Duet 待ちの印 (2026-12-22)。3 列は必ず一緒に外す
+export const duetClear=()=>({'AI渡し先':{select:null},'AI渡し時刻':{date:null},'AI追加指示':{rich_text:[]}});
+// 印を外し忘れると Duet が終わったタスクを拾い直すので、「止まる」書き込みならどの口 (画面・MCP・互換 API) から来ても一緒に外す。
+// 止まる = 完了・人対応・Mac待ち・待ち にする、または処理中のタスクの AI処理開始 を空にする。
+// 順番待ち (AI処理開始 がもともと空) への「空のまま」の書き込みでは外さない。印そのものを書く更新 (渡す・取り消す) には手を出さない
+const DUET_STOP=new Set(['完了','人対応','Mac待ち','待ち']);
+function taskDuetRelease(props,current){
+ if(!current?.['AI渡し先']?.select?.name||'AI渡し先' in props)return props;
+ const stop=props['完了']?.checkbox===true||DUET_STOP.has(props['ステータス']?.status?.name)||('AI処理開始' in props&&!props['AI処理開始']?.date?.start&&!!current['AI処理開始']?.date?.start);
+ return stop?{...props,...duetClear()}:props;
+}
+// 📮 Duet の便がタスクを取る。1 文の条件付き UPDATE なので、便が重なっても取れるのは 1 つだけ。
+// 取れる = 印が付いていて、未完了で、処理中でない (AI処理開始 が空か、staleMs より前＝前の便が途中で落ちた)。戻り値は取れたか
+export async function claimDuet(env,id,{now=Date.now(),staleMs=7200000}={}) {
+ const at=new Date(now).toISOString(),P='$.properties.';
+ const r=await env.DB.prepare(`UPDATE entities SET payload=json_set(payload,'${P}"AI処理開始"',json(?1),'$.last_edited_time',?2),revision=revision+1 WHERE id=?3 AND collection='tasks' AND json_extract(payload,'${P}"AI渡し先".select.name')='Duet' AND COALESCE(json_extract(payload,'${P}"完了".checkbox'),0)!=1 AND (json_extract(payload,'${P}"AI処理開始".date.start') IS NULL OR julianday(json_extract(payload,'${P}"AI処理開始".date.start'))<=julianday(?4))`)
+  .bind(JSON.stringify({type:'date',date:{start:at,end:null,time_zone:null}}),at,cleanId(id),new Date(now-staleMs).toISOString()).run();
+ invalidate(env);
+ return (r?.meta?.changes ?? 0)>0;
+}
 async function createChildPage(env,args){
  if(env.D1_READ_ONLY)throw new Error('D1 preview is read only');
  const parent=cleanId(args.parent.page_id);
@@ -556,7 +580,7 @@ export async function d1Notion(env,path,init={}) {
   if(method!=='PATCH')throw new Error('Unsupported D1 page operation');
   if(row.collection==='roles'&&Object.keys(args.properties || {}).some(k=>k!=='今週の目標'))throw new Error('Roles only allow 今週の目標');
   if(row.collection==='projects'&&Object.keys(args.properties || {}).some(k=>!['ステータス','対応ゴール','完了条件','役割','名前'].includes(k)))throw new Error('Projects only allow ステータス, 対応ゴール, 完了条件, 役割, 名前');
-  if(row.collection==='tasks'&&args.properties){const cur=row.page.properties || {},defs=state.schemas.get(row.ds)?.properties || {};args.properties=taskFutureStartStatus(taskDoneTriple(args.properties,cur,defs),cur,defs);}
+  if(row.collection==='tasks'&&args.properties){const cur=row.page.properties || {},defs=state.schemas.get(row.ds)?.properties || {};args.properties=taskDuetRelease(taskFutureStartStatus(taskDoneTriple(args.properties,cur,defs),cur,defs),cur);}
   const definition=state.schemas.get(row.ds)?.properties || {},stmts=[],paths=[],values=[];
   const okKeys=Object.keys(collectionVars).includes(row.collection)?['properties','icon']:['properties','icon','archived','in_trash'];  for(const key of Object.keys(args))if(!okKeys.includes(key))throw new Error('Unsupported D1 page field: '+key);  for(const k of ['archived','in_trash'])if(k in args){paths.push('?,json(?)');values.push('$.'+k,JSON.stringify(!!args[k]));}
   if('icon' in args){paths.push('?,json(?)');values.push('$.icon',JSON.stringify(args.icon ?? null));}
