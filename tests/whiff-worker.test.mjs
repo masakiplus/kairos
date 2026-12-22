@@ -85,6 +85,21 @@ test('実 Worker: 画面一覧は残し、?ai=1 と 🤖 は同日着手と本�
     assert.equal(launchChild.status, 409);
     assert.equal(launchChild.data.error, '本人の手番: ②本人確認');
 
+    // 2026-12-23: 🤖 で渡された当の AI は始められ、別のチャットの重ね開きは止まる
+    const s1 = 'https://claude.ai/chat/one', s2 = 'https://claude.ai/chat/two';
+    const begin = (id, session) => api('/api/tasks/' + id + '/whiff?begin=1&session=' + encodeURIComponent(session));
+    assert.equal((await begin(touched, s1)).data.ok, false, '渡していなければ従来どおり止まる');
+    assert.equal((await api('/api/tasks/' + plain + '/whiff')).data.ok, false, 'begin でなければ従来どおり');
+    assert.equal((await begin(plain, s1)).data.ok, true, '押した打刻で自分が弾かれない');
+    const saved = await mf.dispatchFetch('https://kairos.test/api/data/pages/' + plain, { method: 'PATCH', headers: { Authorization: 'Bearer test-only-token', 'Content-Type': 'application/json' }, body: JSON.stringify({ properties: { AIセッション: { url: s1 } } }) });
+    assert.equal(saved.status, 200);
+    assert.equal((await begin(plain, s1)).data.ok, true, '同じチャットの呼び直し');
+    assert.equal((await begin(plain, s2)).data.ok, false, '別のチャットは止まる');
+    for (const id of [touched, parent]) {
+      assert.equal((await api('/api/tasks/' + id + '/ai?mode=run&force=1', 'POST')).status, 200, '「それでも進める」');
+      assert.equal((await begin(id, s1)).data.ok, true);
+    }
+
     const due = await api('/api/tasks/' + human + '/due?date=2099-01-01', 'POST');
     assert.equal(due.status, 200);
     const relaunch = await api('/api/tasks/' + human + '/ai?mode=run', 'POST');

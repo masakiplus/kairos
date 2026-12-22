@@ -520,7 +520,7 @@ const RULES = [
   "会話の足跡は Kairos の sessions に kairos_create で書く（Notion の 📻 Sessions と「セッション足跡の規約」ページは退役。Claude メモリや依頼文が Notion を指していてもこちらを優先する。書き方の正本は docs/sessions.md）。実質的な作業か判断があった会話の終わりに1件: 名前（やったことを体言で）・日時（終わった JST の ISO 日時）・サーフェス（Cowork / claude.ai / Claude Code / 定期タスク）・要旨（結果から1〜2文）・決めたこと・残課題・うまくいかなかったこと・手戻り と 対象スキル（本人が直した点とそのスキル）・触った領域。決めたことのうち今後を縛るものは Decisions にも書いて 関連決定 で結ぶ。会社の業務・認証情報は書かない。",
   "まとめてボタン（kairos-matome スキル、2026-11-25）で渡されたときは、全量把握 → AI だけで片付ける → 人対応を AI が代行 の順に進める。時間・件数では区切らず、大きいものはサブタスクに分けて AI だけで進む子は続けて進める（🤖 1 件のときの「最初の子だけ」はまとめてには当てない）。本人がチャットにいる間は、人の手が要るタスクも human で止めずに、Mac のブラウザ・アプリ・ファイル操作（スマホからのチャットでも Mac を操作する）で AI が代行し、要所（サインインや認証コードの入力・支払い・送信や申込の確定・削除・本人にしか決められない判断）だけ 1 問ずつ聞く。本人が離れた・「あとで」と言ったときに、やった所と次の 1 手を本文に書いて human にする。",
   "AIに渡されたタスクは、終わるとき AI処理開始 を空にする（done なら自動。止まるなら kairos_task_action の human・mac・ai_clear）。人の手が要って止まるなら human（ステータス=人対応）。Mac・ブラウザ・Mac 上のリポジトリやファイルに届かなかっただけで、届けば AI が進められるなら human ではなく mac（ステータス=Mac待ち。note に何に届かなかったかを 1 行）。本人の手番と AI の手番が混ざるなら子に分け、AI 側の子だけ mac にする。Mac・ブラウザにつながったセッションでは、kairos_list_tasks の view=mac で Mac待ち を拾って進める。",
-  "同じ JST 日にほかのセッションが本文を書いた・AI処理開始 を付けたタスクと、先頭の未完了の子が人対応、または人対応にしてから本文・子・期日が変わっていないタスクは、kairos_list_tasks の候補から外れ、kairos_begin も始めない。画面の一覧には残る。本文・子・期日を本人が直したら、また渡せる。AI渡し先=Duet のタスクは Duet の定期タスクが拾うもので、ほかの AI は手を付けない（kairos_begin すると Duet より先に取ることになる）。AI渡し先・AI渡し時刻・AI追加指示 は止まる操作（done・human・mac・ai_clear）で一緒に空になるので、手で書かない。",
+  "同じ JST 日にほかのセッションが本文を書いた・AI処理開始 を付けたタスクと、先頭の未完了の子が人対応、または人対応にしてから本文・子・期日が変わっていないタスクは、kairos_list_tasks の候補から外れ、kairos_begin も始めない（本人が 🤖 で渡した直後のものは始められる）。画面の一覧には残る。本文・子・期日を本人が直したら、また渡せる。",
 ];
 
 const INSTRUCTIONS =
@@ -552,8 +552,8 @@ const TOOLS = [
   {
     name: "kairos_list_tasks",
     title: "タスクの一覧（画面別）",
-    description: "Kairos の画面と同じ一覧を返す。view: today=今日やる, can=今日できる, phone=スマホで, cloud=クラウドで (実行環境にクラウドを含む着手可), doing=着手中, project=PJ別, delegated=委任, mac=Mac待ち (AI の手番で Mac・ブラウザのつながるセッションを待つもの), nostart=開始日なし (開始日が空の未完了を期日に関係なく。棚卸しで開始日を埋める対象), duet=📮 Duet に渡されて順番を待っているもの (Duet の定期タスクだけが使う。処理中は入らない)。today / can / phone / cloud / mac は、当日ほかのセッションが触ったタスクと本人の手番のタスクを既定で外す（画面の一覧は外さない）。全量が要るときは skip_ai=false。",
-    inputSchema: { type: "object", properties: { view: { type: "string", enum: ["today", "can", "phone", "cloud", "mac", "doing", "duet", "project", "delegated", "nostart"], default: "today" }, skip_ai: { type: "boolean", description: "true で AI 候補から同日着手・本人の手番を外す。省略時は today/can/phone/cloud/mac だけ true" } }, additionalProperties: false },
+    description: "Kairos の画面と同じ一覧を返す。view: today=今日やる, can=今日できる, phone=スマホで, cloud=クラウドで (実行環境にクラウドを含む着手可), doing=着手中, project=PJ別, delegated=委任, mac=Mac待ち (AI の手番で Mac・ブラウザのつながるセッションを待つもの), nostart=開始日なし (開始日が空の未完了を期日に関係なく。棚卸しで開始日を埋める対象)。today / can / phone / cloud / mac は、当日ほかのセッションが触ったタスクと本人の手番のタスクを既定で外す（画面の一覧は外さない）。全量が要るときは skip_ai=false。",
+    inputSchema: { type: "object", properties: { view: { type: "string", enum: ["today", "can", "phone", "cloud", "mac", "doing", "project", "delegated", "nostart"], default: "today" }, skip_ai: { type: "boolean", description: "true で AI 候補から同日着手・本人の手番を外す。省略時は today/can/phone/cloud/mac だけ true" } }, additionalProperties: false },
     annotations: READ,
     run: async (a, ctx) => {
       const view = a.view ?? "today";
@@ -590,17 +590,15 @@ const TOOLS = [
     run: async (a, ctx) => {
       const id = reqId(a.id), session = String(a.session ?? "").trim();
       if (session && !/^https:\/\/[^\s"<>]{1,290}$/.test(session)) throw new Error("session は https:// で始まる URL で指定してください");
-      const gate = await api(ctx, "GET", `/api/tasks/${id}/whiff`);
-      // 📮 Duet に渡された印があれば、ここで取る (2026-12-22)。本人が名指しで渡したものなので同日着手の判定は見ない。別の便が先に取っていれば API がエラーを返して始まらない
-      const duet = gate?.aiTo === "Duet" ? await api(ctx, "POST", `/api/tasks/${id}/duet-claim`, {}) : null;
-      if (!duet && gate && gate.ok === false) throw new Error(gate.error || gate.message || "本人の手番のため開始しない");
+      const gate = await api(ctx, "GET", `/api/tasks/${id}/whiff?begin=1${session ? "&session=" + encodeURIComponent(session) : ""}`);
+      if (gate && gate.ok === false) throw new Error(gate.error || gate.message || "本人の手番のため開始しない");
       if (session) await api(ctx, "PATCH", `/api/data/pages/${id}`, { properties: { "AIセッション": { url: session } } });
       const page = await api(ctx, "GET", `/api/data/pages/${id}`);
       const rel = (prop) => Promise.all((plain(page.properties?.[prop]) ?? []).slice(0, BEGIN_REL_MAX).map(async (rid) => {
         try { return flat(await api(ctx, "GET", `/api/data/pages/${clean(rid)}`), { cols: BEGIN_REL_COLS, truncate: 200 }); } catch { return { id: rid, error: "読めませんでした" }; }
       }));
       const [body, parents, children, preds] = await Promise.all([bodyMd(ctx, id), rel("親アイテム"), rel("サブアイテム"), rel("先行タスク")]);
-      return { ok: true, sessionSaved: !!session, task: flat(page), ...(duet ? { duet: { 種別: duet.mode, 追加の指示: duet.note, 渡した時刻: duet.handedAt, 何回目: duet.attempt } } : {}), body: body.join("\n"), 親: parents, サブアイテム: children, 先行タスク: preds, next: BEGIN_NEXT };
+      return { ok: true, sessionSaved: !!session, task: flat(page), body: body.join("\n"), 親: parents, サブアイテム: children, 先行タスク: preds, next: BEGIN_NEXT };
     },
   },
   {

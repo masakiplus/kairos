@@ -390,7 +390,7 @@ test('kairos_begin: AIセッション を書き、タスク・本文・親子を
   fw.calls.length = 0;
   const out = await tool(send, t, 'kairos_begin', { id: hex('1'), session: 'https://claude.ai/chat/abc-123' });
   assert.equal(out.isError, false, out.text);
-  assert.deepEqual(fw.calls[0], { method: 'GET', path: `/api/tasks/${hex('1')}/whiff`, body: undefined });
+  assert.deepEqual(fw.calls[0], { method: 'GET', path: `/api/tasks/${hex('1')}/whiff?begin=1&session=https%3A%2F%2Fclaude.ai%2Fchat%2Fabc-123`, body: undefined });
   assert.deepEqual(fw.calls[1], { method: 'PATCH', path: `/api/data/pages/${hex('1')}`, body: { properties: { AIセッション: { url: 'https://claude.ai/chat/abc-123' } } } });
   assert.ok(!fw.calls.some((c) => c.path === '/api/storage/agent'), '規約は取りに行かない');
   const data = JSON.parse(out.text);
