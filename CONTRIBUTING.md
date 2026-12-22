@@ -48,7 +48,7 @@
 | `GET /api/tasks/:id/(graph\|chain\|detail)` | 3 列グラフ・先行チェーン・詳細 |
 | `POST /api/tasks/:id/preds {ids}` | 先行タスクの置き換え（循環は 400） |
 | `POST /api/tasks/:id/restore {...}` | 取り消し（渡された列だけ戻す） |
-| `POST /api/tasks/:id/(done\|reopen\|defer\|wait\|human\|mac\|start\|skip\|dup\|evening\|daytime\|ai\|ai-clear\|delegate\|mit\|mit-clear\|due\|project\|doing\|todo)` | 1 タップ操作。`?note=` `?with=` `?date=` `?to=` `?mode=update&resume=1` |
+| `POST /api/tasks/:id/(done\|reopen\|defer\|wait\|human\|mac\|start\|skip\|dup\|evening\|daytime\|ai\|ai-clear\|duet-claim\|delegate\|mit\|mit-clear\|due\|project\|doing\|todo)` | 1 タップ操作。`?note=` `?with=` `?date=` `?to=` `?mode=update&resume=1` `?provider=duet` |
 
 MCP コネクタ（`src/mcp.js`、`/mcp` `/authorize` `/oauth/*` `/.well-known/oauth-*`）は Cookie／APP_TOKEN の認証より前でルーティングし、自前の署名トークンで守る。tools は `/api/*` を内部で呼ぶだけで、削除の道具は足さない。仕様と取り消しは `docs/mcp.md`。
 

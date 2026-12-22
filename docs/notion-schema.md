@@ -79,6 +79,9 @@ Kairos は式の結果を **文字列一致** で引いたうえで、素の 期
 | 今日の3つ | date | ⭐ MIT。当日の日付が入っていれば ⭐。翌日は自然に外れる | |
 | AI処理開始 | date | 🤖 Claude に投げた時刻。2 時間以内なら「処理中」 | |
 | AI処理種別 | select | `実行` / `更新` | |
+| AI渡し先 | select | `Duet`。Duet に渡した印（D1 で追加、2026-12-22） | |
+| AI渡し時刻 | date | Duet に渡した時刻 | |
+| AI追加指示 | rich_text | Duet に添える追加の指示 | |
 | AIセッション | url | 受けた Claude が書く自分のチャット URL | |
 | 🤖 Claudeへ | formula | タスク名＋ページ URL 入りの `claude.ai/new?q=…`。Kairos は同じ文面を自前で組むので無くても動く | |
 

@@ -62,7 +62,7 @@ D1 移行実験の手順と合格条件は [`docs/d1-migration-checks.md`](docs/
 
 ## AIを切り替える
 
-タスクのシートのプルダウンと、一覧・右クリックメニューのラジオで **Claude（既定）** と **Grok Bot** を選べる。選択は端末の `localStorage`（`kairos_ai_app_v2`）に保存する。Grok Bot はプロンプトリンクで開き、Claude は従来の起動のまま。[渡し方](docs/ai-handoff.md)を参照。
+タスクのシートのプルダウンと、一覧・右クリックメニューのラジオで **Claude（既定）**・**Duet**・**Grok Bot** を選べる。Duet はアプリを開かず、タスクに印を付けて Duet の定期タスクに拾わせる。選択は端末の `localStorage`（`kairos_ai_app_v2`）に保存する。Grok Bot はプロンプトリンクで開き、Claude は従来の起動のまま。[渡し方](docs/ai-handoff.md)を参照。
 
 ## MCP コネクタ
 

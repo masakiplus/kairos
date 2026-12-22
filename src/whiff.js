@@ -182,7 +182,7 @@ export async function attachWhiff(env, tasks, today = whiffTodayJst()) {
     t.touchedToday = touched;
     t.userTurn = !!turn.block;
     t.whiffMessage = skipMessage({ touched, turn });
-    t.aiSkip = !!(touched || turn.block);
+    t.aiSkip = !!(touched || turn.block || t.aiTo); // 📮 Duet の順番待ちは、ほかの便・まとめての候補から外す (2026-12-22)
   }
   return tasks;
 }
