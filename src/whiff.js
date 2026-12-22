@@ -182,14 +182,27 @@ export async function attachWhiff(env, tasks, today = whiffTodayJst()) {
     t.touchedToday = touched;
     t.userTurn = !!turn.block;
     t.whiffMessage = skipMessage({ touched, turn });
-    t.aiSkip = !!(touched || turn.block || t.aiTo); // 📮 Duet の順番待ちは、ほかの便・まとめての候補から外す (2026-12-22)
+    t.aiSkip = !!(touched || turn.block);
   }
   return tasks;
 }
 
+/**
+ * 🤖 で渡された当の AI が kairos_begin を呼んだか (2026-12-23)。押した打刻と AI処理開始 が「今日の着手」に数えられ、渡された本人が弾かれていた。
+ * 直近 2 時間の打刻のうち、まだ誰も始めていない (session_at が空の) 新規起動があれば通す。始めたあとに同じチャットが呼び直すのも通す
+ */
+async function handedOver(env, task, session, now = Date.now()) {
+  if (session && task.aiSession && session === task.aiSession) return true;
+  try {
+    return !!(await env.DB.prepare("SELECT 1 AS ok FROM launch_log WHERE task_id=? AND resume=0 AND session_at IS NULL AND ts>=? LIMIT 1")
+      .bind(clean(task.id), new Date(now - 2 * 3600000).toISOString()).first());
+  } catch { return false; }
+}
+
 /** 1 件の起動前判定。resume でも Check B は見る。Check A は resume では見ない（同じチャットの続き） */
-export async function guardLaunch(env, task, { resume = false, today = whiffTodayJst() } = {}) {
+export async function guardLaunch(env, task, { resume = false, begin = false, session = null, today = whiffTodayJst() } = {}) {
   if (!env?.DB) return { ok: true };
+  if (begin && await handedOver(env, task, session)) return { ok: true };
   const [bodies, snaps, launched, childPages] = await Promise.all([
     loadBodies(env, [task.id]),
     loadSnaps(env, [task.id]),

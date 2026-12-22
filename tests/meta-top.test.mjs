@@ -21,7 +21,7 @@ function harness({ provider = 'claude', filtered = false, quiet = false, roles =
     '\n  function taskLines(ts, n = 12) { const a = ts.slice(0, n).map((t, i) => `${i + 1}. ${t.name}（${t.url}）`); return a.join("、") + (ts.length > n ? `、…ほか ${ts.length - n} 件` : ""); }';
   const tasks = Array.from({ length: 23 }, (_, i) => ({ name: 'タスク' + (i + 1), url: 'https://k.test/?page=' + i, done: false, env: i === 0 ? ['早朝'] : [], blocked: blockMorning && i === 0 }));
   const context = {
-    tasks, aiProvider: provider, filt: {}, filterOn: () => filtered, aiName: () => 'Claude', aiIcon: () => '🤖', chatIcon: () => '🤖', claudeLink: (q) => 'Q:' + encodeURIComponent(q),
+    tasks, aiProvider: provider, filt: {}, filterOn: () => filtered, aiName: () => 'Claude', aiIcon: () => '🤖', claudeLink: (q) => 'Q:' + encodeURIComponent(q),
     currentSit: () => ({ quiet, place: '自宅', tools: ['スマホ'], morning: quiet }), TOOL_LABEL: { 'スマホ': 'スマホ' },
     projInfo: [{ label: 'PJ1', url: 'https://k.test/p1', goal: 'g', closable: false }], rolesData: roles,
     reviewAll: () => [], REVIEW_POLICY: ['調べる'], OPT_FORMAT: '[案]', numbered: (a) => a.join('\n'), reviewItems: () => '',

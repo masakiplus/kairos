@@ -23,7 +23,7 @@ function harness({ saved, key = 'kairos_ai_app_v2', android = false, mac = false
     localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},
     $:node, document:{addEventListener:(...args)=>listeners.push(args)},
     navigator:{clipboard:{writeText:clipboard}}, location:{href:'unchanged'},
-    markAi:(...args)=>calls.push(['mark', ...args]), copyPrompt:()=>calls.push(['copy']), toast:(msg)=>calls.push(['toast', msg]),
+    markAi:(...args)=>calls.push(['mark', ...args]), copyPrompt:()=>calls.push(['copy']), toast:(msg, fn, label)=>calls.push(fn ? ['toast', msg, fn, label] : ['toast', msg]),
     render:()=>calls.push(['render']), openSheet:()=>calls.push(['sheet']), closeSheet:()=>calls.push(['close']),
     todayStr:'2026-10-17', lastSig:'old', sheetTask:task, task,
   };
@@ -423,4 +423,28 @@ test('Grok Bot の依頼文: 追加の指示はメモより先に入り、先行
   const upd = grokText(h.run('aiHref(task,"update",chain)'));
   assert.match(upd, /内容（期日・実行環境・説明・サブタスク）を見直して更新してください。/);
   assert.doesNotMatch(upd, /先行: /);
+});
+
+// 2026-12-23: 止めた理由だけ出して終わると、人対応 のタスクで 🤖 が壊れたように見えた
+test('空振り防止で止めたときは「それでも進める」を出し、押せばその場で起動する', () => {
+  for (const flags of [{ userTurn:true, whiffMessage:'本人の手番: 人対応のまま変更なし' }, { touchedToday:true, whiffMessage:'今日は別のセッションが着手済み' }]) {
+    const h = harness({ android:true });
+    h.context.setTimeout = (f) => f();
+    h.context.closeSheetForNav = () => {}; h.context.t2 = { ...task, ...flags };
+    h.run('goClaude(t2, "intent://claude.ai/new?q=x")');
+    assert.equal(h.context.location.href, 'unchanged', '1 回目は起動しない');
+    const t = h.calls.find((c) => c[0] === 'toast');
+    assert.equal(t[1], flags.whiffMessage); assert.equal(t[3], 'それでも進める');
+    assert.equal(h.calls.some((c) => c[0] === 'mark'), false);
+    h.node('#reader').hidden = true; t[2]();
+    assert.equal(h.context.location.href, 'intent://claude.ai/new?q=x');
+    assert.equal(h.calls.some((c) => c[0] === 'mark'), true);
+  }
+});
+test('トーストはシート・暗幕・読み取り画面より上。Duet は選択肢に無く、保存値も Claude に戻る', () => {
+  const z = (re) => Number(html.match(re)[1]);
+  const toast = z(/\n  \.toast\{[^}]*z-index:(\d+)/);
+  assert.ok(toast > z(/\n  \.sheet\{[^}]*z-index:(\d+)/)); assert.ok(toast > z(/\n  \.reader\{[^}]*z-index:(\d+)/));
+  assert.equal(harness({ saved:'duet' }).run('aiProvider'), 'claude');
+  assert.doesNotMatch(html, /duet/i);
 });
