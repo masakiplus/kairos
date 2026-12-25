@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="/icon-192.png?v=155">
 <style>
   /* 生成り地に白カード、藍のアクセント、丸チェック (2026-11-05 ワイド対応で配色を更新。ダークは墨地に同じ藍を明るくしたもの)。デザイン正本は Claude Design「Kairos ワイド画面デザイン」(旧「Tasks PWA デザイン」) */
-  :root{--bg:#f5f4f0;--card:#ffffff;--line:#efede7;--sep:#e3e1da;--fg:#1c1b19;--mute:#5f5c55;--mute2:#8c8880;--seg:#eceae3;--segon:#ffffff;--acc:#2f55c8;--accbg:#e8edfb;--over:#b42318;--today:#a86800;--p2:#b45309;--star:#e0a100;--ring:#a8a49b;--shadow:0 1px 2px rgba(28,27,25,.06);--toast:#2c2c2e;--airun:#f1edff;--aiupd:#e8f1ff;--wait:#8e6d00}
+  :root{--bg:#f5f4f0;--card:#ffffff;--line:#efede7;--sep:#e3e1da;--fg:#1c1b19;--mute:#4b4842;--mute2:#6f6b63;--seg:#eceae3;--segon:#ffffff;--acc:#2f55c8;--accbg:#e8edfb;--over:#b42318;--today:#a86800;--p2:#b45309;--star:#e0a100;--ring:#a8a49b;--shadow:0 1px 2px rgba(28,27,25,.06);--toast:#2c2c2e;--airun:#f1edff;--aiupd:#e8f1ff;--wait:#8e6d00}
   /* テーマ: data-theme が dark なら常にダーク、light なら常にライト、無指定 (auto) は端末設定に追従 */
   :root[data-theme="dark"],:root:not([data-theme="light"]).sys-dark{--bg:#1b1a18;--card:#262522;--line:#33312d;--sep:#3a3833;--fg:#f2f0ea;--mute:#b0aca3;--mute2:#8c8880;--seg:#2c2b28;--segon:#45433e;--acc:#6d8bff;--accbg:#232b47;--over:#ff8a7a;--today:#f0b84b;--p2:#f0a050;--star:#f0b84b;--ring:#6b6862;--shadow:none;--toast:#45433e;--airun:#2b2540;--aiupd:#232b47;--wait:#f0b84b}
   .theme{margin-left:auto;display:flex;align-items:center;gap:8px}
@@ -44,7 +44,7 @@
   html,body{overflow-x:clip}
   .rvside{display:flex;flex-direction:column;gap:18px}.rvside:empty{display:none}
   .sec{display:flex;flex-direction:column;gap:6px}
-  .sec h2{margin:0;padding:0 10px;font-size:13px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.4px}
+  .sec h2{margin:0;padding:0 10px;font-size:14px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.4px}
   .sec h2.over{color:var(--over)}
   .sec h2.eve{color:#5e5ce6}
   .sec h2.blk{color:var(--mute2)}
@@ -73,7 +73,7 @@
   .desc .tg{display:block;border:0;background:transparent;padding:6px 0 0;color:var(--acc);font-size:13px;font-weight:600;cursor:pointer}
   .desc .more{display:block;margin-top:6px;color:var(--acc);font-size:13px;font-weight:600;text-decoration:none}
   .desc .kv{font-size:12px;color:var(--mute);margin-bottom:6px}
-  .desc .dk{display:inline-block;font-size:11px;font-weight:700;color:var(--acc);background:var(--accbg);border-radius:6px;padding:1px 6px;margin-right:4px}
+  .desc .dk{display:inline-block;font-size:12px;font-weight:700;color:var(--acc);background:var(--accbg);border-radius:6px;padding:1px 6px;margin-right:4px}
   .meta .aic{color:var(--acc);font-weight:600;display:inline-flex;align-items:center;gap:4px}
   .meta .aic i{width:7px;height:7px;border-radius:50%;background:var(--acc);animation:aipulse 1.2s ease-in-out infinite}
   @keyframes aipulse{0%,100%{opacity:.25}50%{opacity:1}}
@@ -137,15 +137,15 @@
   button.ring::before{content:"";position:absolute;inset:-12px} /* 当たり判定を 44px に広げる */
   button.ring.on{background:var(--acc);border-color:var(--acc)}
   .body{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
-  .name{font-size:16px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .meta{display:flex;flex-wrap:wrap;gap:3px 8px;font-size:12px;color:var(--mute)}
+  .name{font-size:17px;font-weight:500;line-height:1.45;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .meta{display:flex;flex-wrap:wrap;gap:3px 9px;font-size:13.5px;color:var(--mute)}
   .meta>span{white-space:nowrap}
   .meta .over{color:var(--over);font-weight:600}.meta .today{color:var(--today);font-weight:600}
   .meta .p1{color:var(--over);font-weight:600}.meta .p2{color:var(--p2);font-weight:600}
   .meta .prj{color:var(--acc);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60%}
   .go{flex:none;width:36px;height:36px;border-radius:18px;border:0;background:var(--accbg);color:var(--acc);display:flex;align-items:center;justify-content:center}
   .empty{padding:56px 20px;text-align:center;color:var(--mute2)}
-  .hint{font-size:12px;color:var(--mute2);text-align:center;padding-top:4px}
+  .hint{font-size:12.5px;line-height:1.6;color:var(--mute2);text-align:center;padding-top:4px}
   /* いまの状況チップ (2026-10-12): 場所・道具・時間帯。タブは増やさず、ここ 1 つで一覧の並びを変える */
   .sitbar{display:flex;justify-content:center;flex-wrap:wrap;gap:6px;margin-top:2px}
   .sitbar button[hidden]{display:none}
@@ -246,7 +246,7 @@
   .meta{margin-top:4px}
   .meta.top{margin-top:0}
   .meta a{display:flex;align-items:center;justify-content:center;gap:8px;padding:12px;border-radius:12px;background:var(--card);color:var(--fg);font-size:15px;font-weight:600;text-decoration:none;box-shadow:var(--shadow)}
-  .meta small{display:block;text-align:center;font-size:11px;color:var(--mute);margin-top:6px}
+  .meta small{display:block;text-align:center;font-size:12.5px;line-height:1.55;color:var(--mute);margin-top:6px}
   .sheet .pick{display:flex;flex-direction:column}
   .sheet .pick button{display:flex;align-items:center;gap:10px;padding:12px 14px;border:0;background:transparent;color:var(--fg);font-size:15px;text-align:left;width:100%}
   .sheet .pick button+button{border-top:1px solid var(--line)}
@@ -582,7 +582,7 @@
   /* ---- 今日やる「いまの1つ」・今日できる タイル・スマホ／広い画面 (2026-11-05) ---- */
   .row.focus{overflow:visible;content-visibility:visible;contain-intrinsic-size:none}
   .fcard{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:16px;background:var(--card);box-shadow:var(--shadow),inset 0 0 0 2px var(--acc)}
-  .fcard .fh{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:var(--mute)}
+  .fcard .fh{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px;color:var(--mute)}
   .fcard .fh b{color:var(--acc)}.fcard .fh .fc{color:var(--over)}.fcard .fh .fsp{flex:1}
   .fcard .fh .fp{padding:2px 7px;border-radius:4px;background:var(--seg);font-weight:700}.fcard .fh .fp.p1{color:var(--over)}.fcard .fh .fp.p2{color:var(--p2)}
   .fcard .fh .fe{padding:2px 7px;border-radius:4px;background:var(--seg);color:var(--fg)}
@@ -603,7 +603,7 @@
   body[data-view="can"] .row .card{flex-wrap:wrap;align-items:flex-start;height:100%;gap:8px;padding:10px 10px 10px 12px}
   body[data-view="can"] .row .card .body{order:3;flex-basis:100%}
   body[data-view="can"] .row .card .go{margin-left:auto;width:32px;height:32px}
-  body[data-view="can"] .row .name{white-space:normal;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;font-size:14px;line-height:1.45;min-height:4.35em}
+  body[data-view="can"] .row .name{white-space:normal;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;font-size:15px;line-height:1.45;min-height:4.35em}
   body[data-view="can"] .row .nx{display:none}
   .meta .stn{border:1px solid var(--acc);color:var(--acc);background:var(--accbg);border-radius:999px;font:inherit;font-size:12px;font-weight:600;padding:2px 10px;min-height:28px;cursor:pointer}
   /* スマホ・細い画面: 買い物のグラフは横にめくる */
@@ -702,7 +702,7 @@
     main{padding:4px 8px 116px;gap:14px}
     .sec h2{padding:0 6px}
     .row .card{gap:8px;padding:10px 8px 10px 10px}
-    .name{font-size:15px}
+    .name{font-size:16px}
     .meta{gap:2px 6px}
     .meta .prj{max-width:100%}
     .go{width:32px;height:32px;border-radius:16px}
