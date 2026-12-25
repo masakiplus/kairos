@@ -216,6 +216,8 @@
   .pjh .n{font-size:12px;font-weight:600;color:var(--mute);background:var(--seg);padding:0 7px;border-radius:9px;flex:none}
   .group button.addrow{width:100%;display:flex;align-items:center;gap:12px;padding:12px 14px;border:0;background:transparent;color:var(--acc);font-size:15px;font-weight:600;text-align:left}
   .row+button.addrow{border-top:1px solid var(--line)}
+  .laterb+.row .card{border-top:1px solid var(--line)}
+  .group button.laterb{min-height:48px}.laterb small{color:var(--over);font-size:12.5px;font-weight:600}.laterb i{margin-left:auto;font-style:normal;color:var(--mute)}
   .add .pjchip{width:auto;height:auto;border:0;display:flex;align-items:center;gap:4px;max-width:40%;font-size:12px;font-weight:600;color:var(--acc);background:var(--accbg);padding:6px 8px;border-radius:999px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .add .pjchip b{font-weight:400;color:var(--mute)}
   /* 🧭 役割タブ (Phase B-6): 編集はしない。見るのは ミッション・今週の石・PJ/今日の件数。書くのは 今週の石 だけ */
@@ -997,6 +999,33 @@
   }
   function cellMatch(t, cell, phone) { return (!cell.place || placeKey(t, phone) === cell.place) && (!cell.col || cellCol(t) === cell.col); }
   // ---- end 着手中 ----
+  // ---- 今日やる の並び (2026-12-25) ----
+  // 上から: 持たせる物 → ⭐ 今日の3つ → 残り (優先度順)。繰越・期限切れ・丸つけ は「あとでいい物」へ畳む (docs/rules.md §4)
+  const PRIO = { p1: 1, p2: 2, p3: 3, p4: 4 };
+  const isCarryItem = (t) => /持たせる/.test(t.name);
+  function isLater(t, today, byId) {
+    if (t.mit || isCarryItem(t)) return false;
+    if (t.due && t.due < today) return true;
+    if (/採点|丸つけ/.test(t.name)) return true;
+    return [t, ...(t.parentIds || []).map((id) => byId.get(id))].some((x) => x && x.carry >= 2);
+  }
+  // 節の配列 [見出し, class, タスク] を返す。1 件は必ず 1 つの節にだけ入る。同じ優先度どうしは受け取った順 (期日順) のまま
+  function todaySecs(ts, today) {
+    const byId = new Map(ts.map((t) => [t.id, t])), out = { ai: [], blk: [], carry: [], mit: [], main: [], eve: [], later: [] };
+    for (const t of ts) out[t.aiActive ? "ai" : t.blocked && !t.mit ? "blk" : isCarryItem(t) ? "carry" : t.mit ? "mit" : isLater(t, today, byId) ? "later" : t.evening ? "eve" : "main"].push(t);
+    const pr = (t) => PRIO[t.priority] || 2.5;
+    for (const k of ["carry", "mit", "main", "eve", "later"]) out[k].sort((a, b) => pr(a) - pr(b));
+    return [
+      ["🎒 持たせる物", "carryh", out.carry],
+      [`⭐ 今日の3つ${out.mit.length > 3 ? ` <span style="color:var(--over)">（${out.mit.length} 件。3つに絞る）</span>` : ""}`, "mith", out.mit],
+      ["今日", "", out.main],
+      ["🌙 今夜", "eve", out.eve],
+      ["🤖 AI が処理中", "aih", out.ai],
+      ["あとでいい物", "later", out.later],
+      ["⏭ 先行待ち（期日が来ている）", "blk", out.blk],
+    ];
+  }
+  // ---- end 今日やる の並び ----
   let filt = {}; try { filt = cleanFilter(JSON.parse(localStorage.getItem("filter") || "{}")); } catch (e) {} // 端末ごとに覚える。取れなければ「すべて」
   const saveFilt = () => { try { localStorage.setItem("filter", JSON.stringify(filt)); } catch (e) {} };
   // タブの件数は 🔍 絞り込み後の件数を出す (2026-11-03 利用者の報告「タブの件数と一覧の件数がずれる」: 📍 クラウド で絞っても タブは 48 のままだった)
@@ -1550,6 +1579,7 @@
   // 30 秒ごとの取り直し・操作後 1.5 秒の取り直し・前面復帰のたびに全行を innerHTML していたのが「一瞬固まる」の正体
   let lastSig = "", lastView = null;
   const sigOf = (ts) => ts.map((t) => [t.id, t.name, t.due, t.start, t.startRaw, t.status, t.done, t.mit, t.owner, t.aiSince, t.aiMode, t.blockedCount, t.priority, t.project, t.carry, (t.predIds || []).length, (t.succIds || []).length, (t.env || []).join(","), (t.parentIds || []).join(","), view === "doing" ? t.rawDesc : ""].join("|")).join("\n");
+  let laterOpen = false; // 今日やる「あとでいい物」を開いているか (起動中だけ)
   function render(today) {
     const viewChanged = lastView !== view; lastView = view;
     if (viewChanged) doingCell = null;
@@ -1590,17 +1620,12 @@
       if (doingCell) tasks = tasks.filter((t) => cellMatch(t, doingCell, PHONE_ENV));
     }
     if (!tasks.length && !(view === "project" && (projInfo || []).some((p) => p.closable || p.stalled))) { list.innerHTML = aiPickHtml("list") + `<div class="empty">${filterOn(filt) ? "絞り込みに合うタスクはありません" : view === "search" ? "見つかりません" : "なし"}</div>`; return; }
-    // 今日やる は 期限切れ／今日 で区切る。他は 期日あり／なし
+    // 今日やる は todaySecs の並び。他は 期日あり／なし
     let secs;
     if (view === "search") {
       secs = [["未完了", "", tasks.filter((t) => !t.done)], ["完了済み", "blk", tasks.filter((t) => t.done)]];
     } else if (view === "today") {
-      secs = [
-        ["期限切れ", "over", tasks.filter((t) => !t.blocked && t.due && t.due < today && !t.evening)],
-        ["今日", "", tasks.filter((t) => !t.blocked && !(t.due && t.due < today) && !t.evening)],
-        ["🌙 今夜", "eve", tasks.filter((t) => !t.blocked && t.evening)],
-        ["⏭ 先行待ち（期日が来ている）", "blk", tasks.filter((t) => t.blocked)],
-      ];
+      secs = todaySecs(tasks, today);
     } else if (view === "delegated") {
       // 担当ごとにまとめる (2026-10-01)。並びは選択肢の順
       const g = new Map();
@@ -1634,20 +1659,21 @@
     // 🤖 処理中 は一番上に独立した節で出し、他の節からは外す (2026-09-30)
     // 横長の PJ別は PJ ごとの一覧なので、処理中・本人の手番・今日の3つ を PJ から抜き出さない (抜くと左の PJ 一覧に PJ でない項目が並ぶ)
     const pjWide = view === "project" && WIDE.matches;
-    const ai = pjWide ? [] : tasks.filter((t) => t.aiActive);
+    const ownSecs = view === "today"; // 今日やる は todaySecs が節を決めるので、下の抜き出し (処理中・本人の手番・Mac待ち・⭐) はしない
+    const ai = pjWide || ownSecs ? [] : tasks.filter((t) => t.aiActive);
     if (ai.length) secs = [["🤖 AI が処理中", "aih", ai], ...secs.map(([h, c, ts]) => [h, c, ts.filter((t) => !t.aiActive)])];
     // 🧔 人対応 (Claude が止めて本人の手番) は 処理中 の次に独立した節で (2026-10-03)
     // 開始日が先の 人対応 は手番がまだ来ていないので節に上げない (2026-10-24 利用者「本人の手番も始まってないものが出ちゃう」)。PJ別・委任などでは元の節に「開始 M/D」付きで残る
     const hu = tasks.filter((t) => t.status === "人対応" && !t.aiActive && !(t.start && t.start > today));
-    if (pjWide) hu.length = 0; // 横長の PJ別では PJ から抜き出さない
+    if (pjWide || ownSecs) hu.length = 0; // 横長の PJ別では PJ から抜き出さない
     // 着手中では できる場所 ごとに小分けし、いまの 📍 でできる組を先に (2026-11-05)
     const huSecs = view === "doing" ? groupByPlace(hu, PHONE_ENV, unavailWhy).map((g) => [`🧔 本人の手番 · ${g.key}${g.now ? ` <small class="nowc">いまできる ${g.now}</small>` : ""}`, "huh", g.tasks]) : [["🧔 本人の手番（AI が止めた）", "huh", hu]];
     if (hu.length) { const i = ai.length ? 1 : 0; secs = [...secs.slice(0, i), ...huSecs, ...secs.slice(i).map(([h, c, ts]) => [h, c, ts.filter((t) => t.status !== "人対応")])]; }
     // 🖥 Mac待ち (2026-11-17): AI の手番のまま Mac・ブラウザのつながるセッションを待つもの。本人の手番の後ろに独立した節で (Worker は着手中にだけ返す)
-    const mw = pjWide ? [] : tasks.filter((t) => t.status === "Mac待ち" && !t.aiActive);
+    const mw = pjWide || ownSecs ? [] : tasks.filter((t) => t.status === "Mac待ち" && !t.aiActive);
     if (mw.length) { const i = (ai.length ? 1 : 0) + (hu.length ? huSecs.length : 0); secs = [...secs.slice(0, i), [`🖥 Mac待ち <small style="font-weight:400;color:var(--mute)">AI の手番・Mac のつながるチャットで進む</small>`, "mach", mw], ...secs.slice(i).map(([h, c, ts]) => [h, c, ts.filter((t) => !mw.includes(t))])]; }
     // ⭐ 今日の3つ (MIT, 2026-10-06) は一番上。4件以上なら見出しで注意 (検索タブでは節を作らない)
-    const mit = view === "search" || pjWide ? [] : tasks.filter((t) => t.mit && !t.done);
+    const mit = view === "search" || pjWide || ownSecs ? [] : tasks.filter((t) => t.mit && !t.done);
     if (mit.length) secs = [[`⭐ 今日の3つ${mit.length > 3 ? ` <span style="color:var(--over)">（${mit.length} 件。3つに絞る）</span>` : ""}`, "mith", mit], ...secs.map(([h, c, ts]) => [h, c, ts.filter((t) => !t.mit)])];
     // 🌅 早朝 (2026-10-12, 窓は 2026-10-15 に 22:00〜05:59 へ): その時間に開いたとき、今日やる・今日できる の先頭に 早朝向き (実行環境に 早朝) の着手可を出す。昼間は節を作らない (通常の節に混ざる)
     const SQ = currentSit();
@@ -1672,6 +1698,10 @@
     }
     const pjOf = new Map((view === "project" && projInfo || []).map((p) => [p.label, p]));
     const secHtml = ([h, cls, ts]) => {
+      if (cls === "later") {
+        const open = laterOpen, od = ts.filter((t) => t.due && t.due < today).length;
+        return `<section class="sec"><h2 class="later">${h}</h2><div class="group"><button class="addrow laterb" type="button" data-later aria-expanded="${open}"><span>${open ? "畳む" : `ほか ${ts.length} 件を見る`}</span>${od ? `<small>期限切れ ${od} 件</small>` : ""}<i>${open ? "▴" : "▾"}</i></button>${open ? ts.map((t) => rowHtml(t, today)).join("") : ""}</div></section>`;
+      }
       if (view === "project" && cls === "prjh") {
         const p = pjOf.get(h);
         const addBtn = p ? `<button class="addrow" data-pjadd="${p.id}" data-pjlabel="${esc(p.label)}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>${p.stalled ? "次のアクションを1件決める" : "この PJ にタスクを足す"}</button>` : "";
@@ -2782,7 +2812,8 @@ ${numbered([...REVIEW_POLICY, goal])}`);
     tasks = tasks.filter((t) => t.id !== id);
     if (view === "shop") { const sr = document.querySelector(`.srow[data-id="${id}"]`); if (sr) sr.remove(); lastSig = ""; return; } // 🛒 は節と図を残したまま行だけ消す。取り直しで必ず描き直す
     const el = document.querySelector(`.row[data-id="${id}"]`);
-    if (el) { const g = el.parentElement, s = g.parentElement; el.remove(); if (!g.children.length) s.remove(); }
+    if (el) { const g = el.parentElement, s = g.parentElement; el.remove(); if (!g.children.length || (g.querySelector("[data-later]") && !g.querySelector(".row"))) s.remove(); }
+    lastSig = ""; // 行を手で消したので次の render は必ず描き直す (2026-12-25: すぐ ↩ すると中身が消す前と同じ＝描き直しを省き、行が戻らなかった)
     $("#n-" + view).textContent = tasks.length;
     if (!tasks.length) $("#list").innerHTML = '<div class="empty">なし</div>';
   }
@@ -3293,6 +3324,7 @@ ${numbered([...REVIEW_POLICY, goal])}`);
     // マス目 (2026-11-05): 同じマスをもう一度押すと外す
     const gc = e.target.closest("[data-cell]");
     if (gc) { const [place, col] = gc.dataset.cell.split("|"); const nx = { place: place || null, col: col || null }; doingCell = doingCell && doingCell.place === nx.place && doingCell.col === nx.col ? null : nx; lastSig = ""; render(todayStr); return; }
+    if (e.target.closest("[data-later]")) { laterOpen = !laterOpen; lastSig = ""; render(todayStr); return; }
     if (e.target.closest("[data-cell-clear]")) { doingCell = null; lastSig = ""; render(todayStr); return; }
     const pc = e.target.closest("[data-pjclose]"); if (pc) { closeProject(pc.dataset.pjclose, pc.dataset.pjname); return; }
     const ps = e.target.closest("[data-pjsel]"); if (ps) { pjSel = ps.dataset.pjsel; lastSig = ""; render(todayStr); const d = $(".pjd"); if (d) d.scrollIntoView({ block: "nearest" }); return; }
