@@ -1,6 +1,6 @@
 // tasks-pwa の service worker。殻 (/, manifest, icon) だけキャッシュし、/api は常にネットワーク。
 // 一覧のオフライン表示は app.html 側が localStorage に前回結果を持つことで行う。
-const CACHE = "kairos-v173";
+const CACHE = "kairos-v174";
 const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png?v=155", "/icon-512.png?v=155"];
 
 self.addEventListener("install", (e) => {
@@ -15,7 +15,7 @@ self.addEventListener("activate", (e) => {
 });
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (url.pathname.startsWith("/api/") || e.request.method !== "GET") return;
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/line/") || e.request.method !== "GET") return;
   // 殻は network-first (デプロイ直後に古い画面が残らないように)。落ちたらキャッシュ
   e.respondWith(
     fetch(e.request)
