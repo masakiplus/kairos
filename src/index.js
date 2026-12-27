@@ -1609,6 +1609,12 @@ const kairosWorker = {
       const r = await sheetLogRoute(req, rawEnv, url, { admin: authed(req, rawEnv), json });
       if (r) return r;
     }
+    // LINE の家族の発言の受け口 (2026-12-27, docs/line.md): /line/ (つなぐ画面) と /api/line/*。Galaxy の LINE Link は書き込み専用の合鍵 (X-Line-Key) で入る。
+    if (path === "/line" || path === "/line/" || path.startsWith("/api/line/")) {
+      const { lineRoute } = await import("./line.js");
+      const r = await lineRoute(req, rawEnv, url, { admin: authed(req, rawEnv), json, safeEq });
+      if (r) return r;
+    }
     // ?t=<APP_TOKEN> で来たら Cookie を焼いて / に戻す (PWA インストール前の初回だけ使う)
     const t = url.searchParams.get("t");
     if (t !== null) {
