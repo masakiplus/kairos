@@ -1615,6 +1615,12 @@ const kairosWorker = {
       const r = await lineRoute(req, rawEnv, url, { admin: authed(req, rawEnv), json, safeEq });
       if (r) return r;
     }
+    // Galaxy の通知の受け口 (2027-01-02, docs/phone.md): /api/phone/*。LINE Link が同じ書き込み専用の合鍵 (X-Line-Key) で送る。
+    if (path.startsWith("/api/phone/")) {
+      const { phoneRoute } = await import("./phone.js");
+      const r = await phoneRoute(req, rawEnv, url, { json, safeEq });
+      if (r) return r;
+    }
     // ?t=<APP_TOKEN> で来たら Cookie を焼いて / に戻す (PWA インストール前の初回だけ使う)
     const t = url.searchParams.get("t");
     if (t !== null) {
